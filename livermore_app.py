@@ -1573,6 +1573,19 @@ with tab4:
         }
         if filter_mode in filter_explanations:
             ex = filter_explanations[filter_mode]
+            # Build rules HTML separately to avoid nested f-string issues
+            rules_html = ""
+            for r in ex['rules']:
+                rules_html += f"""
+                <div style='display:flex;gap:12px;margin-bottom:10px;padding:10px;
+                            background:#0A0A0F;border-radius:6px;border:1px solid #2A2A3A;'>
+                    <div style='font-size:0.78rem;color:#E8E8F0;flex:1;'>{r[0]}</div>
+                    <div style='font-size:0.75rem;color:#00CC88;flex:1;text-align:right;'>{r[1]}</div>
+                </div>"""
+            # Build rgba from hex colour
+            hx = ex['color'].lstrip('#')
+            r_val, g_val, b_val = int(hx[0:2],16), int(hx[2:4],16), int(hx[4:6],16)
+            note_bg = f"rgba({r_val},{g_val},{b_val},0.08)"
             st.markdown(f"""
             <div style='padding:18px;background:#111118;border:1px solid #2A2A3A;
                         border-radius:8px;border-left:4px solid {ex["color"]};'>
@@ -1580,14 +1593,8 @@ with tab4:
                             color:{ex["color"]};letter-spacing:0.1em;margin-bottom:14px;'>
                     {ex['title']} — 過濾邏輯詳解
                 </div>
-                {"".join(f'''
-                <div style='display:flex;gap:12px;margin-bottom:10px;padding:10px;
-                            background:#0A0A0F;border-radius:6px;border:1px solid #2A2A3A;'>
-                    <div style='font-size:0.78rem;color:#E8E8F0;flex:1;'>{r[0]}</div>
-                    <div style='font-size:0.75rem;color:#888899;flex:1;text-align:right;'>{r[1]}</div>
-                </div>
-                ''' for r in ex['rules'])}
-                <div style='margin-top:12px;padding:10px 12px;background:rgba({",".join(str(int(ex["color"].lstrip("#")[i:i+2],16)) for i in (0,2,4))},0.08);
+                {rules_html}
+                <div style='margin-top:12px;padding:10px 12px;background:{note_bg};
                             border-radius:5px;font-size:0.73rem;color:#E8E8F0;'>
                     📊 {ex['note']}
                 </div>
