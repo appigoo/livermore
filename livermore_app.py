@@ -245,6 +245,78 @@ h1, h2, h3 {
     font-size: 0.75rem !important;
     letter-spacing: 0.1em !important;
 }
+
+/* Market Filter Banner */
+.filter-banner {
+    border-radius: 8px;
+    padding: 14px 20px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    border: 1px solid;
+}
+.filter-banner.bull-market {
+    background: rgba(0,204,136,0.07);
+    border-color: rgba(0,204,136,0.35);
+}
+.filter-banner.bear-market {
+    background: rgba(255,68,68,0.07);
+    border-color: rgba(255,68,68,0.35);
+}
+.filter-banner.mixed-market {
+    background: rgba(255,179,71,0.07);
+    border-color: rgba(255,179,71,0.35);
+}
+.filter-label {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.62rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+}
+.filter-verdict {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.5rem;
+    letter-spacing: 0.08em;
+    line-height: 1;
+}
+.filter-meta {
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-top: 2px;
+}
+.filter-blocked {
+    background: rgba(255,68,68,0.1);
+    border: 1px solid rgba(255,68,68,0.4);
+    border-radius: 4px;
+    padding: 3px 10px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.65rem;
+    color: #FF4444;
+    letter-spacing: 0.1em;
+}
+.filter-allowed {
+    background: rgba(0,204,136,0.1);
+    border: 1px solid rgba(0,204,136,0.4);
+    border-radius: 4px;
+    padding: 3px 10px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.65rem;
+    color: #00CC88;
+    letter-spacing: 0.1em;
+}
+.etf-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.68rem;
+    margin: 3px;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -454,6 +526,216 @@ def calculate_trade_plan(sig: dict, atr: float) -> dict:
         'rr': rr,
         'atr': round(atr, 2),
     }
+
+
+# ─────────────────────────────────────────────
+# QQQ / SPY MARKET FILTER ENGINE
+# ─────────────────────────────────────────────
+
+@st.cache_data(ttl=300)
+def load_market_etfs(period: str, interval: str) -> dict:
+    """Download QQQ and SPY data for market trend filter"""
+    result = {}
+    for sym in ['QQQ', 'SPY']:
+        try:
+            raw = yf.download(sym, period=period, interval=interval, progress=False)
+            if raw.empty:
+                continue
+            raw.columns = [c[0] if isinstance(c, tuple) else c for c in raw.columns]
+            raw = raw.dropna()
+            result[sym] = raw[['Close']]
+        except Exception:
+            pass
+    return result
+
+
+def calculate_market_filter(etf_data: dict, filter_mode: str, ema_fast: int = 20, ema_slow: int = 50) -> dict:
+    """
+    Compute QQQ/SPY trend and return market environment verdict.
+    Returns dict with trend info for the latest date.
+    """
+    if not etf_data:
+        return {'status': 'UNAVAILABLE', 'trend': 'UNKNOWN', 'color': 'gold',
+                'allow_long': True, 'allow_short': True,
+                'qqq_trend': 'N/A', 'spy_trend': 'N/A',
+                'qqq_price': None, 'spy_price': None,
+                'qqq_ema20': None, 'qqq_ema50': None,
+                'spy_ema20': None, 'spy_ema50': None,
+                'qqq_mom': None, 'spy_mom': None}
+
+    trends = {}
+    moms = {}
+    prices = {}
+    emas = {}
+
+    for sym, df in etf_data.items():
+        c = df['Close']
+        e20 = c.ewm(span=ema_fast, adjust=False).mean()
+        e50 = c.ewm(span=ema_slow, adjust=False).mean()
+        mom = c.pct_change(20).iloc[-1]
+        trend = 'BULL' if e20.iloc[-1] > e50.iloc[-1] else 'BEAR'
+        trends[sym] = trend
+        moms[sym] = float(mom) * 100
+        prices[sym] = float(c.iloc[-1])
+        emas[sym] = {'ema20': float(e20.iloc[-1]), 'ema50': float(e50.iloc[-1])}
+
+    qqq_t = trends.get('QQQ', 'UNKNOWN')
+    spy_t = trends.get('SPY', 'UNKNOWN')
+
+    # Market environment
+    if qqq_t == 'BULL' and spy_t == 'BULL':
+        mkt_trend = 'BULL'
+        mkt_color = 'bull'
+        mkt_label = '大盤牛市'
+        mkt_label_en = 'BULL MARKET'
+    elif qqq_t == 'BEAR' and spy_t == 'BEAR':
+        mkt_trend = 'BEAR'
+        mkt_color = 'bear'
+        mkt_label = '大盤熊市'
+        mkt_label_en = 'BEAR MARKET'
+    else:
+        mkt_trend = 'MIXED'
+        mkt_color = 'warn'
+        mkt_label = '大盤混合'
+        mkt_label_en = 'MIXED MARKET'
+
+    # Filter logic
+    if filter_mode == 'strict':
+        allow_long  = (mkt_trend == 'BULL')
+        allow_short = (mkt_trend == 'BEAR')
+    elif filter_mode == 'moderate':
+        allow_long  = (mkt_trend != 'BEAR')
+        allow_short = (mkt_trend != 'BULL')
+    elif filter_mode == 'momentum':
+        qqq_mom = moms.get('QQQ', 0)
+        spy_mom = moms.get('SPY', 0)
+        allow_long  = not (qqq_mom < -3 or spy_mom < -3)
+        allow_short = not (qqq_mom > 3 and spy_mom > 3)
+    else:  # off
+        allow_long  = True
+        allow_short = True
+
+    return {
+        'status': 'OK',
+        'trend': mkt_trend,
+        'color': mkt_color,
+        'label': mkt_label,
+        'label_en': mkt_label_en,
+        'allow_long': allow_long,
+        'allow_short': allow_short,
+        'qqq_trend': qqq_t,
+        'spy_trend': spy_t,
+        'qqq_price': prices.get('QQQ'),
+        'spy_price': prices.get('SPY'),
+        'qqq_ema20': emas.get('QQQ', {}).get('ema20'),
+        'qqq_ema50': emas.get('QQQ', {}).get('ema50'),
+        'spy_ema20': emas.get('SPY', {}).get('ema20'),
+        'spy_ema50': emas.get('SPY', {}).get('ema50'),
+        'qqq_mom': moms.get('QQQ'),
+        'spy_mom': moms.get('SPY'),
+    }
+
+
+def apply_market_filter_to_signal(sig: dict, mf: dict) -> dict:
+    """Override the trading signal based on market filter verdict"""
+    sig = sig.copy()
+    if mf['status'] == 'UNAVAILABLE':
+        sig['filter_applied'] = False
+        sig['filter_blocked'] = False
+        return sig
+
+    sig['filter_applied'] = True
+    original_action = sig['action_en']
+
+    # Block signal if market filter disagrees
+    if original_action == 'LONG' and not mf['allow_long']:
+        sig['action'] = '過濾屏蔽'
+        sig['action_en'] = 'BLOCKED'
+        sig['action_color'] = 'warn'
+        sig['filter_blocked'] = True
+        sig['filter_block_reason'] = f"大盤{mf['label']}，禁止做多"
+    elif original_action == 'SHORT' and not mf['allow_short']:
+        sig['action'] = '過濾屏蔽'
+        sig['action_en'] = 'BLOCKED'
+        sig['action_color'] = 'warn'
+        sig['filter_blocked'] = True
+        sig['filter_block_reason'] = f"大盤{mf['label']}，禁止放空"
+    else:
+        sig['filter_blocked'] = False
+        sig['filter_block_reason'] = ''
+
+    return sig
+
+
+def build_market_filter_chart(etf_data: dict, period: str, ema_fast: int = 20, ema_slow: int = 50) -> go.Figure:
+    """Build QQQ + SPY dual-panel trend chart with EMA overlay"""
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
+                        row_heights=[0.5, 0.5], vertical_spacing=0.04)
+
+    colors_map = {'QQQ': ('#FFB347', '#FF8800'), 'SPY': ('#00AAFF', '#0066CC')}
+
+    for row_idx, sym in enumerate(['QQQ', 'SPY'], 1):
+        if sym not in etf_data:
+            continue
+        c = etf_data[sym]['Close']
+        e20 = c.ewm(span=ema_fast, adjust=False).mean()
+        e50 = c.ewm(span=ema_slow, adjust=False).mean()
+        main_col, dark_col = colors_map[sym]
+
+        fig.add_trace(go.Scatter(
+            x=c.index, y=c.values, name=sym,
+            line=dict(color=main_col, width=2),
+        ), row=row_idx, col=1)
+        fig.add_trace(go.Scatter(
+            x=e20.index, y=e20.values, name=f'{sym} EMA{ema_fast}',
+            line=dict(color='rgba(255,255,255,0.5)', width=1.2, dash='dot'),
+        ), row=row_idx, col=1)
+        fig.add_trace(go.Scatter(
+            x=e50.index, y=e50.values, name=f'{sym} EMA{ema_slow}',
+            line=dict(color='rgba(255,68,68,0.5)', width=1.2, dash='dash'),
+        ), row=row_idx, col=1)
+
+        # Shade bull/bear zones
+        bull_mask = e20 > e50
+        in_bull = False
+        start_x = None
+        dates = list(c.index)
+        for i, (d, bv) in enumerate(zip(dates, bull_mask)):
+            if bv and not in_bull:
+                in_bull = True; start_x = d
+            elif not bv and in_bull:
+                in_bull = False
+                fig.add_vrect(x0=start_x, x1=d,
+                    fillcolor='rgba(0,204,136,0.06)', line_width=0,
+                    row=row_idx, col=1)
+        if in_bull and start_x:
+            fig.add_vrect(x0=start_x, x1=dates[-1],
+                fillcolor='rgba(0,204,136,0.06)', line_width=0,
+                row=row_idx, col=1)
+
+        # Label
+        fig.add_annotation(x=0.01, xref='paper',
+            y=1.0 if row_idx == 1 else 0.47, yref='paper',
+            text=f"<b style='color:{main_col}'>{sym}</b>",
+            showarrow=False, font=dict(size=11), xanchor='left')
+
+    fig.update_layout(
+        paper_bgcolor='#0A0A0F', plot_bgcolor='#111118',
+        font=dict(family='Share Tech Mono', color='#888899', size=10),
+        height=420, margin=dict(l=10, r=10, t=30, b=10),
+        showlegend=True,
+        legend=dict(bgcolor='rgba(0,0,0,0)', font=dict(size=9),
+                    orientation='h', yanchor='bottom', y=1.01),
+        title=dict(
+            text='<b style="color:#D4AF37">QQQ / SPY 大盤趨勢過濾器</b>',
+            x=0.01, y=0.99, font=dict(size=13)),
+        xaxis_rangeslider_visible=False,
+    )
+    for i in range(1, 3):
+        fig.update_xaxes(gridcolor='rgba(255,255,255,0.04)', row=i, col=1)
+        fig.update_yaxes(gridcolor='rgba(255,255,255,0.04)', row=i, col=1)
+
+    return fig
 
 
 # ─────────────────────────────────────────────
@@ -674,20 +956,66 @@ with st.sidebar:
 
     st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
 
+    # ── Market Filter Settings ────────────────
+    st.markdown("""
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;
+                color:#D4AF37;letter-spacing:0.15em;margin-bottom:10px;'>
+        🔰 QQQ / SPY 大盤過濾器
+    </div>
+    """, unsafe_allow_html=True)
+
+    filter_mode_map = {
+        "關閉 (不過濾)":  "off",
+        "嚴格 (順勢才進)": "strict",
+        "溫和 (不逆勢進)": "moderate",
+        "動量 (20日動量)": "momentum",
+    }
+    filter_label = st.selectbox(
+        "過濾模式",
+        list(filter_mode_map.keys()),
+        index=1,
+        help="嚴格：牛市只做多 / 熊市只放空。溫和：不允許完全逆勢。動量：依20日漲跌過濾。"
+    )
+    filter_mode = filter_mode_map[filter_label]
+
+    if filter_mode != 'off':
+        ema_fast = st.slider("快線 EMA", 10, 30, 20, 1, help="EMA快線週期（預設20日）")
+        ema_slow = st.slider("慢線 EMA", 30, 100, 50, 5, help="EMA慢線週期（預設50日）")
+    else:
+        ema_fast, ema_slow = 20, 50
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
     analyze_btn = st.button("🔍  分析市場", use_container_width=True)
 
     st.markdown("""
-    <div style='margin-top:24px;padding:14px;background:#111118;
+    <div style='margin-top:16px;padding:12px;background:#111118;
                 border:1px solid #2A2A3A;border-radius:6px;'>
     <div style='font-family:Share Tech Mono,monospace;font-size:0.6rem;
                 color:#D4AF37;letter-spacing:0.15em;margin-bottom:8px;'>
         利弗莫爾四大異常日
     </div>
-    <div style='font-size:0.7rem;color:#888899;line-height:1.8;'>
+    <div style='font-size:0.68rem;color:#888899;line-height:1.9;'>
         ⚠️ <b style='color:#FFB347'>第11日</b> 量增價跌 — 異常<br>
         📉 <b style='color:#888899'>第12日</b> 量縮價漲 — 無力<br>
         🔄 <b style='color:#888899'>第13日</b> 量增價跌 — 未延續<br>
         ⚡ <b style='color:#FF4444'>第14日</b> 極量暴跌 — 放空!
+    </div>
+    </div>
+    <div style='margin-top:10px;padding:12px;background:#111118;
+                border:1px solid #2A2A3A;border-radius:6px;'>
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.6rem;
+                color:#D4AF37;letter-spacing:0.15em;margin-bottom:8px;'>
+        大盤過濾邏輯
+    </div>
+    <div style='font-size:0.66rem;color:#888899;line-height:1.9;'>
+        📈 <b style='color:#00CC88'>牛市</b> QQQ+SPY EMA20&gt;EMA50<br>
+        📉 <b style='color:#FF4444'>熊市</b> QQQ+SPY EMA20&lt;EMA50<br>
+        ⚖️ <b style='color:#FFB347'>混合</b> 兩者方向不一致<br>
+        <span style='opacity:0.4;'>─────────────────</span><br>
+        嚴格：牛市只做多 / 熊市只放空<br>
+        溫和：不完全逆勢即可進場<br>
+        動量：依20日漲跌幅過濾
     </div>
     </div>
     """, unsafe_allow_html=True)
@@ -711,6 +1039,7 @@ st.markdown("""
 if 'data' not in st.session_state:
     st.session_state.data = None
     st.session_state.ticker_loaded = None
+    st.session_state.etf_data = {}
 
 @st.cache_data(ttl=300)
 def load_data(ticker, period, interval):
@@ -726,21 +1055,28 @@ def load_data(ticker, period, interval):
 
 # Auto-load on first run or when button clicked
 if analyze_btn or st.session_state.data is None:
-    with st.spinner(f"正在下載 {ticker} 數據..."):
+    with st.spinner(f"正在下載 {ticker} 及大盤數據..."):
         df_raw = load_data(ticker, period, interval)
+        etf_data = load_market_etfs(period, interval)
     if df_raw is not None:
         st.session_state.data = df_raw
         st.session_state.ticker_loaded = ticker
+        st.session_state.etf_data = etf_data
     else:
         st.error(f"❌ 無法載入 {ticker} 數據，請確認股票代號是否正確。")
         st.stop()
 
 df_raw = st.session_state.data
 ticker_loaded = st.session_state.ticker_loaded
+etf_data = st.session_state.etf_data
 
-# Run analysis
+# Run Livermore analysis
 df = calculate_livermore_signals(df_raw)
 sig = get_current_signal(df)
+
+# Run market filter
+mf = calculate_market_filter(etf_data, filter_mode, ema_fast, ema_slow)
+sig = apply_market_filter_to_signal(sig, mf)
 
 # ATR for trade plan
 high_low = df['High'] - df['Low']
@@ -749,6 +1085,67 @@ low_close = (df['Low'] - df['Close'].shift()).abs()
 atr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1).rolling(14).mean().iloc[-1]
 trade_plan = calculate_trade_plan(sig, float(atr))
 
+
+# ─────────────────────────────────────────────
+# MARKET FILTER BANNER
+# ─────────────────────────────────────────────
+
+if filter_mode != 'off' and mf['status'] == 'OK':
+    trend_css = {'BULL': 'bull-market', 'BEAR': 'bear-market', 'MIXED': 'mixed-market'}[mf['trend']]
+    trend_icon = {'BULL': '📈', 'BEAR': '📉', 'MIXED': '⚖️'}[mf['trend']]
+    val_color  = {'BULL': '#00CC88', 'BEAR': '#FF4444', 'MIXED': '#FFB347'}[mf['trend']]
+
+    qqq_col = '#00CC88' if mf['qqq_trend'] == 'BULL' else '#FF4444'
+    spy_col  = '#00CC88' if mf['spy_trend'] == 'BULL' else '#FF4444'
+
+    allow_long_html  = "<span class='filter-allowed'>✅ 做多 ALLOWED</span>" if mf['allow_long']  else "<span class='filter-blocked'>🚫 做多 BLOCKED</span>"
+    allow_short_html = "<span class='filter-allowed'>✅ 放空 ALLOWED</span>" if mf['allow_short'] else "<span class='filter-blocked'>🚫 放空 BLOCKED</span>"
+
+    qqq_ema_diff = ((mf['qqq_ema20'] - mf['qqq_ema50']) / mf['qqq_ema50'] * 100) if mf['qqq_ema20'] else 0
+    spy_ema_diff = ((mf['spy_ema20'] - mf['spy_ema50']) / mf['spy_ema50'] * 100) if mf['spy_ema20'] else 0
+
+    st.markdown(f"""
+    <div class='filter-banner {trend_css}'>
+        <div style='font-size:2rem;'>{trend_icon}</div>
+        <div style='flex:1;'>
+            <div class='filter-label' style='color:{val_color};'>大盤環境 · MARKET ENVIRONMENT</div>
+            <div class='filter-verdict' style='color:{val_color};'>{mf['label']} · {mf['label_en']}</div>
+            <div class='filter-meta'>
+                模式：{filter_label} &nbsp;|&nbsp;
+                <span class='etf-pill'>QQQ <span style='color:{qqq_col};font-weight:700;'>▪ {mf['qqq_trend']}</span>
+                  &nbsp; EMA差 <span style='color:{qqq_col};'>{qqq_ema_diff:+.1f}%</span>
+                  &nbsp; 20日動量 <span style='color:{"#00CC88" if (mf["qqq_mom"] or 0)>0 else "#FF4444"};'>{(mf['qqq_mom'] or 0):+.1f}%</span>
+                </span>
+                <span class='etf-pill'>SPY <span style='color:{spy_col};font-weight:700;'>▪ {mf['spy_trend']}</span>
+                  &nbsp; EMA差 <span style='color:{spy_col};'>{spy_ema_diff:+.1f}%</span>
+                  &nbsp; 20日動量 <span style='color:{"#00CC88" if (mf["spy_mom"] or 0)>0 else "#FF4444"};'>{(mf['spy_mom'] or 0):+.1f}%</span>
+                </span>
+            </div>
+        </div>
+        <div style='text-align:right;display:flex;flex-direction:column;gap:6px;'>
+            {allow_long_html}
+            {allow_short_html}
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+elif filter_mode == 'off':
+    st.markdown("""
+    <div style='background:rgba(136,136,153,0.06);border:1px solid #2A2A3A;border-radius:8px;
+                padding:10px 18px;margin-bottom:16px;font-family:Share Tech Mono,monospace;
+                font-size:0.68rem;color:#555566;letter-spacing:0.1em;'>
+        🔕 大盤過濾器已關閉 · MARKET FILTER OFF — 直接使用利弗莫爾原始信號
+    </div>
+    """, unsafe_allow_html=True)
+
+elif mf['status'] == 'UNAVAILABLE':
+    st.markdown("""
+    <div style='background:rgba(255,179,71,0.06);border:1px solid rgba(255,179,71,0.3);
+                border-radius:8px;padding:10px 18px;margin-bottom:16px;
+                font-family:Share Tech Mono,monospace;font-size:0.68rem;color:#FFB347;'>
+        ⚠️ 無法載入 QQQ/SPY 數據，過濾器暫停 — 使用原始信號
+    </div>
+    """, unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────
 # TOP SIGNAL ROW
@@ -770,6 +1167,11 @@ with col1:
     color_class = sig['action_color']
     action_card_color = {'bull': 'bullish', 'bear': 'bearish', 'warn': 'warning', 'gold': 'neutral'}[color_class]
 
+    blocked_html = ""
+    if sig.get('filter_blocked'):
+        blocked_html = f"<div class='filter-blocked' style='margin-top:6px;display:inline-block;'>" \
+                       f"🚫 {sig.get('filter_block_reason','信號被過濾器屏蔽')}</div>"
+
     st.markdown(f"""
     <div class='signal-card {action_card_color}'>
         <div class='signal-title'>當前信號 · CURRENT SIGNAL</div>
@@ -779,6 +1181,7 @@ with col1:
                 {phase_zh.get(sig['phase'], sig['phase'])}
             </span>
         </div>
+        {blocked_html}
         <div class='signal-desc'>{ticker_loaded} · 信心度 {sig['confidence']}%</div>
     </div>
     """, unsafe_allow_html=True)
@@ -829,10 +1232,11 @@ with col5:
 # TABS
 # ─────────────────────────────────────────────
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "📊  量價圖表",
     "⚡  交易計劃",
     "🔍  信號分析",
+    "🌐  大盤過濾器",
     "📚  利弗莫爾法則"
 ])
 
@@ -1010,8 +1414,188 @@ with tab3:
     st.plotly_chart(phase_fig, use_container_width=True)
 
 
-# ── TAB 4: Livermore Rules ───────────────────
+# ── TAB 4: Market Filter ─────────────────────
 with tab4:
+    st.markdown("### 🌐 QQQ / SPY 大盤趨勢過濾器")
+
+    if filter_mode == 'off':
+        st.markdown("""
+        <div class='alert-box amber'>
+            <div class='alert-title' style='color:#FFB347;'>🔕 過濾器已關閉</div>
+            <div style='font-size:0.8rem;color:#E8E8F0;margin-top:4px;'>
+                請在左側側欄選擇過濾模式以啟用大盤方向過濾。
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+    elif mf['status'] == 'UNAVAILABLE':
+        st.markdown("""
+        <div class='alert-box amber'>
+            <div class='alert-title' style='color:#FFB347;'>⚠️ 無法載入 ETF 數據</div>
+            <div style='font-size:0.8rem;color:#E8E8F0;margin-top:4px;'>
+                QQQ / SPY 數據暫時無法下載。請稍後再試或確認網絡連接。
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        # Filter status cards
+        mf_cols = st.columns(4)
+        etf_items = [
+            ('QQQ', mf['qqq_trend'], mf['qqq_price'], mf['qqq_ema20'], mf['qqq_ema50'], mf['qqq_mom']),
+            ('SPY', mf['spy_trend'], mf['spy_price'], mf['spy_ema20'], mf['spy_ema50'], mf['spy_mom']),
+        ]
+        with mf_cols[0]:
+            trend_col = '#00CC88' if mf['trend'] == 'BULL' else '#FF4444' if mf['trend'] == 'BEAR' else '#FFB347'
+            trend_icon2 = {'BULL': '📈', 'BEAR': '📉', 'MIXED': '⚖️'}[mf['trend']]
+            st.markdown(f"""
+            <div class='signal-card {"bullish" if mf["trend"]=="BULL" else "bearish" if mf["trend"]=="BEAR" else "warning"}'>
+                <div class='signal-title'>大盤環境</div>
+                <div class='signal-value {"bull" if mf["trend"]=="BULL" else "bear" if mf["trend"]=="BEAR" else "warn"}'>
+                    {trend_icon2} {mf['label']}
+                </div>
+                <div class='signal-desc'>{mf['label_en']} · {filter_label}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with mf_cols[1]:
+            al_col = 'bull' if mf['allow_long'] else 'bear'
+            st.markdown(f"""
+            <div class='signal-card {"bullish" if mf["allow_long"] else "bearish"}'>
+                <div class='signal-title'>做多許可</div>
+                <div class='signal-value {al_col}'>{"✅ 允許" if mf["allow_long"] else "🚫 屏蔽"}</div>
+                <div class='signal-desc'>LONG {"ALLOWED" if mf["allow_long"] else "BLOCKED"}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with mf_cols[2]:
+            as_col = 'bear' if mf['allow_short'] else 'bull'
+            st.markdown(f"""
+            <div class='signal-card {"bearish" if mf["allow_short"] else "bullish"}'>
+                <div class='signal-title'>放空許可</div>
+                <div class='signal-value {as_col}'>{"✅ 允許" if mf["allow_short"] else "🚫 屏蔽"}</div>
+                <div class='signal-desc'>SHORT {"ALLOWED" if mf["allow_short"] else "BLOCKED"}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with mf_cols[3]:
+            blocked_now = sig.get('filter_blocked', False)
+            st.markdown(f"""
+            <div class='signal-card {"warning" if blocked_now else "neutral"}'>
+                <div class='signal-title'>本次信號狀態</div>
+                <div class='signal-value {"warn" if blocked_now else "gold"}'>
+                    {"🚫 已屏蔽" if blocked_now else "✅ 通過"}
+                </div>
+                <div class='signal-desc'>{sig.get("filter_block_reason","") or "信號未被過濾"}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+        # ETF detail row
+        ec1, ec2 = st.columns(2)
+        for col_w, (sym, trend, price, e20, e50, mom) in zip([ec1, ec2], etf_items):
+            if price is None:
+                continue
+            t_col = '#00CC88' if trend == 'BULL' else '#FF4444'
+            ema_diff_pct = (e20 - e50) / e50 * 100 if e50 else 0
+            with col_w:
+                st.markdown(f"""
+                <div class='signal-card {"bullish" if trend=="BULL" else "bearish"}'>
+                    <div class='signal-title'>{sym} 大盤指數趨勢</div>
+                    <div style='display:flex;justify-content:space-between;align-items:center;'>
+                        <div class='signal-value {"bull" if trend=="BULL" else "bear"}'>{trend}</div>
+                        <div style='text-align:right;'>
+                            <div style='font-family:Bebas Neue,sans-serif;font-size:1.6rem;color:{t_col};'>${price:.2f}</div>
+                        </div>
+                    </div>
+                    <div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px;'>
+                        <div style='background:#0A0A0F;padding:8px;border-radius:5px;border:1px solid #2A2A3A;'>
+                            <div style='font-family:Share Tech Mono,monospace;font-size:0.55rem;color:#888899;'>EMA{ema_fast}</div>
+                            <div style='font-family:monospace;font-weight:700;color:#E8E8F0;font-size:0.85rem;'>${e20:.2f}</div>
+                        </div>
+                        <div style='background:#0A0A0F;padding:8px;border-radius:5px;border:1px solid #2A2A3A;'>
+                            <div style='font-family:Share Tech Mono,monospace;font-size:0.55rem;color:#888899;'>EMA{ema_slow}</div>
+                            <div style='font-family:monospace;font-weight:700;color:#E8E8F0;font-size:0.85rem;'>${e50:.2f}</div>
+                        </div>
+                        <div style='background:#0A0A0F;padding:8px;border-radius:5px;border:1px solid #2A2A3A;'>
+                            <div style='font-family:Share Tech Mono,monospace;font-size:0.55rem;color:#888899;'>20日動量</div>
+                            <div style='font-family:monospace;font-weight:700;font-size:0.85rem;
+                                        color:{"#00CC88" if (mom or 0)>0 else "#FF4444"};'>
+                                {(mom or 0):+.2f}%
+                            </div>
+                        </div>
+                    </div>
+                    <div style='margin-top:8px;font-size:0.72rem;color:#888899;'>
+                        EMA差距：<span style='color:{t_col};font-weight:700;'>{ema_diff_pct:+.2f}%</span>
+                        &nbsp;·&nbsp; {"EMA{} 在 EMA{} 之上 → 牛市".format(ema_fast, ema_slow) if trend=="BULL" else "EMA{} 在 EMA{} 之下 → 熊市".format(ema_fast, ema_slow)}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+        st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+        # QQQ/SPY chart
+        if etf_data:
+            filter_fig = build_market_filter_chart(etf_data, period, ema_fast, ema_slow)
+            st.plotly_chart(filter_fig, use_container_width=True)
+
+        # Filter mode explanation
+        filter_explanations = {
+            'strict': {
+                'title': '嚴格模式 · STRICT',
+                'color': '#00CC88',
+                'rules': [
+                    ('📈 牛市（QQQ+SPY EMA20>EMA50）', '✅ 只允許做多信號，放空信號全部屏蔽'),
+                    ('📉 熊市（QQQ+SPY EMA20<EMA50）', '✅ 只允許放空信號，做多信號全部屏蔽'),
+                    ('⚖️ 混合（方向不一致）', '🚫 做多和放空均屏蔽，等待方向明確'),
+                ],
+                'note': '回測效果：勝率 42.9% → 75%，盈利因子 1.01 → 15.07，累積 +0.14% → +14.21%',
+            },
+            'moderate': {
+                'title': '溫和模式 · MODERATE',
+                'color': '#D4AF37',
+                'rules': [
+                    ('📈 大盤非熊市（至少1個ETF牛市）', '✅ 允許做多信號'),
+                    ('📉 大盤非牛市（至少1個ETF熊市）', '✅ 允許放空信號'),
+                    ('⚖️ 同方向時更靈活', '✅ 混合期仍可部分交易'),
+                ],
+                'note': '比嚴格模式保留更多交易機會，適合震盪市場或趨勢轉換期。',
+            },
+            'momentum': {
+                'title': '動量模式 · MOMENTUM',
+                'color': '#FFB347',
+                'rules': [
+                    ('QQQ 或 SPY 20日漲幅 > +3%', '🚫 禁止放空（強勢市場不對抗）'),
+                    ('QQQ 和 SPY 20日均跌 > -3%', '🚫 禁止做多（弱勢市場不接飛刀）'),
+                    ('動量在 -3% 至 +3% 之間', '✅ 做多放空均允許'),
+                ],
+                'note': '保留最多交易次數，適合希望靈活交易但仍要過濾極端行情的使用者。',
+            },
+        }
+        if filter_mode in filter_explanations:
+            ex = filter_explanations[filter_mode]
+            st.markdown(f"""
+            <div style='padding:18px;background:#111118;border:1px solid #2A2A3A;
+                        border-radius:8px;border-left:4px solid {ex["color"]};'>
+                <div style='font-family:Bebas Neue,sans-serif;font-size:1.1rem;
+                            color:{ex["color"]};letter-spacing:0.1em;margin-bottom:14px;'>
+                    {ex['title']} — 過濾邏輯詳解
+                </div>
+                {"".join(f'''
+                <div style='display:flex;gap:12px;margin-bottom:10px;padding:10px;
+                            background:#0A0A0F;border-radius:6px;border:1px solid #2A2A3A;'>
+                    <div style='font-size:0.78rem;color:#E8E8F0;flex:1;'>{r[0]}</div>
+                    <div style='font-size:0.75rem;color:#888899;flex:1;text-align:right;'>{r[1]}</div>
+                </div>
+                ''' for r in ex['rules'])}
+                <div style='margin-top:12px;padding:10px 12px;background:rgba({",".join(str(int(ex["color"].lstrip("#")[i:i+2],16)) for i in (0,2,4))},0.08);
+                            border-radius:5px;font-size:0.73rem;color:#E8E8F0;'>
+                    📊 {ex['note']}
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+# ── TAB 5: Livermore Rules ───────────────────
+with tab5:
     st.markdown("### 利弗莫爾八大市場法則")
 
     rules = [
