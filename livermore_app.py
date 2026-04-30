@@ -1167,24 +1167,33 @@ with col1:
     color_class = sig['action_color']
     action_card_color = {'bull': 'bullish', 'bear': 'bearish', 'warn': 'warning', 'gold': 'neutral'}[color_class]
 
+    # Pre-compute everything to avoid double-quotes inside f-string
+    sig_phase      = sig['phase']
+    phase_css_cls  = phase_css.get(sig_phase, 'phase-acc')
+    phase_zh_label = phase_zh.get(sig_phase, sig_phase)
+    sig_action     = sig['action']
+    sig_conf       = sig['confidence']
+
     blocked_html = ""
     if sig.get('filter_blocked'):
-        blocked_html = f"<div class='filter-blocked' style='margin-top:6px;display:inline-block;'>" \
-                       f"🚫 {sig.get('filter_block_reason','信號被過濾器屏蔽')}</div>"
+        block_reason = sig.get('filter_block_reason', '信號被過濾器屏蔽')
+        blocked_html = (
+            f"<div class='filter-blocked' style='margin-top:6px;display:inline-block;'>"
+            f"🚫 {block_reason}</div>"
+        )
 
-    st.markdown(f"""
-    <div class='signal-card {action_card_color}'>
-        <div class='signal-title'>當前信號 · CURRENT SIGNAL</div>
-        <div class='signal-value {color_class}'>{sig['action']}</div>
-        <div style='margin-top:8px;'>
-            <span class='phase-badge {phase_css.get(sig["phase"], "phase-acc")}'>
-                {phase_zh.get(sig['phase'], sig['phase'])}
-            </span>
-        </div>
-        {blocked_html}
-        <div class='signal-desc'>{ticker_loaded} · 信心度 {sig['confidence']}%</div>
-    </div>
-    """, unsafe_allow_html=True)
+    signal_card_html = (
+        f"<div class='signal-card {action_card_color}'>"
+        f"<div class='signal-title'>當前信號 · CURRENT SIGNAL</div>"
+        f"<div class='signal-value {color_class}'>{sig_action}</div>"
+        f"<div style='margin-top:8px;'>"
+        f"<span class='phase-badge {phase_css_cls}'>{phase_zh_label}</span>"
+        f"</div>"
+        f"{blocked_html}"
+        f"<div class='signal-desc'>{ticker_loaded} · 信心度 {sig_conf}%</div>"
+        f"</div>"
+    )
+    st.markdown(signal_card_html, unsafe_allow_html=True)
 
 with col2:
     score_color = 'bull' if sig['score'] > 0 else 'bear' if sig['score'] < 0 else 'gold'
@@ -1573,33 +1582,36 @@ with tab4:
         }
         if filter_mode in filter_explanations:
             ex = filter_explanations[filter_mode]
-            # Build rules HTML separately to avoid nested f-string issues
+            ex_color = ex['color']
+            ex_title = ex['title']
+            ex_note  = ex['note']
+            # Build rules HTML separately — no nested expressions
             rules_html = ""
             for r in ex['rules']:
-                rules_html += f"""
-                <div style='display:flex;gap:12px;margin-bottom:10px;padding:10px;
-                            background:#0A0A0F;border-radius:6px;border:1px solid #2A2A3A;'>
-                    <div style='font-size:0.78rem;color:#E8E8F0;flex:1;'>{r[0]}</div>
-                    <div style='font-size:0.75rem;color:#00CC88;flex:1;text-align:right;'>{r[1]}</div>
-                </div>"""
-            # Build rgba from hex colour
-            hx = ex['color'].lstrip('#')
-            r_val, g_val, b_val = int(hx[0:2],16), int(hx[2:4],16), int(hx[4:6],16)
+                rules_html += (
+                    "<div style='display:flex;gap:12px;margin-bottom:10px;padding:10px;"
+                    "background:#0A0A0F;border-radius:6px;border:1px solid #2A2A3A;'>"
+                    f"<div style='font-size:0.78rem;color:#E8E8F0;flex:1;'>{r[0]}</div>"
+                    f"<div style='font-size:0.75rem;color:#00CC88;flex:1;text-align:right;'>{r[1]}</div>"
+                    "</div>"
+                )
+            # rgba background from hex
+            hx = ex_color.lstrip('#')
+            r_val, g_val, b_val = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
             note_bg = f"rgba({r_val},{g_val},{b_val},0.08)"
-            st.markdown(f"""
-            <div style='padding:18px;background:#111118;border:1px solid #2A2A3A;
-                        border-radius:8px;border-left:4px solid {ex["color"]};'>
-                <div style='font-family:Bebas Neue,sans-serif;font-size:1.1rem;
-                            color:{ex["color"]};letter-spacing:0.1em;margin-bottom:14px;'>
-                    {ex['title']} — 過濾邏輯詳解
-                </div>
-                {rules_html}
-                <div style='margin-top:12px;padding:10px 12px;background:{note_bg};
-                            border-radius:5px;font-size:0.73rem;color:#E8E8F0;'>
-                    📊 {ex['note']}
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+            # Assemble full HTML string before passing to markdown
+            full_html = (
+                f"<div style='padding:18px;background:#111118;border:1px solid #2A2A3A;"
+                f"border-radius:8px;border-left:4px solid {ex_color};'>"
+                f"<div style='font-family:Bebas Neue,sans-serif;font-size:1.1rem;"
+                f"color:{ex_color};letter-spacing:0.1em;margin-bottom:14px;'>"
+                f"{ex_title} — 過濾邏輯詳解</div>"
+                f"{rules_html}"
+                f"<div style='margin-top:12px;padding:10px 12px;background:{note_bg};"
+                f"border-radius:5px;font-size:0.73rem;color:#E8E8F0;'>📊 {ex_note}</div>"
+                f"</div>"
+            )
+            st.markdown(full_html, unsafe_allow_html=True)
 
 # ── TAB 5: Livermore Rules ───────────────────
 with tab5:
