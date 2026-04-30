@@ -1,0 +1,1097 @@
+"""
+利弗莫爾量價背離分析系統
+Livermore Volume-Price Divergence Trading System
+Streamlit Cloud Compatible - No C-extension dependencies
+"""
+
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+from datetime import datetime, timedelta
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────────
+# PAGE CONFIG
+# ─────────────────────────────────────────────
+st.set_page_config(
+    page_title="利弗莫爾量價系統",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# ─────────────────────────────────────────────
+# CUSTOM CSS — Dark Gold Trading Terminal
+# ─────────────────────────────────────────────
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Share+Tech+Mono&family=Noto+Sans+TC:wght@300;400;700&display=swap');
+
+:root {
+    --gold: #D4AF37;
+    --gold-light: #F0D060;
+    --red: #FF4444;
+    --green: #00CC88;
+    --amber: #FFB347;
+    --bg: #0A0A0F;
+    --bg2: #111118;
+    --bg3: #1A1A24;
+    --border: #2A2A3A;
+    --text: #E8E8F0;
+    --muted: #888899;
+}
+
+html, body, [class*="css"] {
+    background-color: var(--bg) !important;
+    color: var(--text) !important;
+    font-family: 'Noto Sans TC', sans-serif;
+}
+
+/* Header */
+.main-header {
+    background: linear-gradient(135deg, #0A0A0F 0%, #1A1020 50%, #0A0A0F 100%);
+    border-bottom: 2px solid var(--gold);
+    padding: 24px 32px;
+    margin: -1rem -1rem 2rem -1rem;
+    position: relative;
+    overflow: hidden;
+}
+.main-header::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(
+        90deg,
+        transparent,
+        transparent 60px,
+        rgba(212,175,55,0.03) 60px,
+        rgba(212,175,55,0.03) 61px
+    );
+}
+.main-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 3rem;
+    letter-spacing: 0.15em;
+    color: var(--gold);
+    text-shadow: 0 0 40px rgba(212,175,55,0.4);
+    margin: 0;
+    line-height: 1;
+}
+.main-subtitle {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--muted);
+    letter-spacing: 0.3em;
+    margin-top: 4px;
+}
+
+/* Signal Cards */
+.signal-card {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 12px;
+    position: relative;
+    overflow: hidden;
+}
+.signal-card.bullish { border-left: 4px solid var(--green); }
+.signal-card.bearish { border-left: 4px solid var(--red); }
+.signal-card.warning { border-left: 4px solid var(--amber); }
+.signal-card.neutral { border-left: 4px solid var(--muted); }
+
+.signal-title {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+.signal-value {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 2rem;
+    letter-spacing: 0.05em;
+    line-height: 1;
+}
+.signal-value.bull { color: var(--green); }
+.signal-value.bear { color: var(--red); }
+.signal-value.warn { color: var(--amber); }
+.signal-value.gold { color: var(--gold); }
+
+.signal-desc {
+    font-size: 0.75rem;
+    color: var(--muted);
+    margin-top: 4px;
+}
+
+/* Phase Badge */
+.phase-badge {
+    display: inline-block;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    padding: 4px 10px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    margin: 2px;
+}
+.phase-acc { background: rgba(0,204,136,0.15); color: var(--green); border: 1px solid rgba(0,204,136,0.3); }
+.phase-bull { background: rgba(212,175,55,0.15); color: var(--gold); border: 1px solid rgba(212,175,55,0.3); }
+.phase-dist { background: rgba(255,179,71,0.15); color: var(--amber); border: 1px solid rgba(255,179,71,0.3); }
+.phase-bear { background: rgba(255,68,68,0.15); color: var(--red); border: 1px solid rgba(255,68,68,0.3); }
+
+/* Alert Box */
+.alert-box {
+    background: rgba(255,68,68,0.08);
+    border: 1px solid rgba(255,68,68,0.3);
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin: 8px 0;
+}
+.alert-box.green {
+    background: rgba(0,204,136,0.08);
+    border-color: rgba(0,204,136,0.3);
+}
+.alert-box.amber {
+    background: rgba(255,179,71,0.08);
+    border-color: rgba(255,179,71,0.3);
+}
+.alert-title {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    margin-bottom: 4px;
+}
+
+/* Sidebar */
+section[data-testid="stSidebar"] {
+    background: var(--bg2) !important;
+    border-right: 1px solid var(--border) !important;
+}
+section[data-testid="stSidebar"] .stTextInput input,
+section[data-testid="stSidebar"] .stSelectbox select {
+    background: var(--bg3) !important;
+    border-color: var(--border) !important;
+    color: var(--text) !important;
+    font-family: 'Share Tech Mono', monospace !important;
+}
+
+/* Metrics */
+div[data-testid="metric-container"] {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px !important;
+}
+
+/* Divider */
+.gold-divider {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    margin: 24px 0;
+    opacity: 0.4;
+}
+
+/* Rule list */
+.rule-item {
+    display: flex;
+    gap: 12px;
+    padding: 10px 14px;
+    margin: 6px 0;
+    background: var(--bg3);
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    align-items: flex-start;
+}
+.rule-num {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.4rem;
+    color: var(--gold);
+    opacity: 0.6;
+    min-width: 24px;
+    line-height: 1.2;
+}
+.rule-text {
+    font-size: 0.82rem;
+    color: var(--text);
+    line-height: 1.5;
+}
+
+/* Streamlit overrides */
+.stButton button {
+    background: linear-gradient(135deg, #1A1020, #2A1A35) !important;
+    border: 1px solid var(--gold) !important;
+    color: var(--gold) !important;
+    font-family: 'Share Tech Mono', monospace !important;
+    letter-spacing: 0.1em !important;
+    border-radius: 4px !important;
+}
+.stButton button:hover {
+    background: rgba(212,175,55,0.15) !important;
+    box-shadow: 0 0 20px rgba(212,175,55,0.2) !important;
+}
+h1, h2, h3 {
+    font-family: 'Bebas Neue', sans-serif !important;
+    letter-spacing: 0.08em !important;
+    color: var(--gold) !important;
+}
+.stTabs [data-baseweb="tab"] {
+    font-family: 'Share Tech Mono', monospace !important;
+    font-size: 0.75rem !important;
+    letter-spacing: 0.1em !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# LIVERMORE ANALYSIS ENGINE
+# ─────────────────────────────────────────────
+
+def calculate_livermore_signals(df: pd.DataFrame) -> pd.DataFrame:
+    """Core Livermore Volume-Price Divergence Analysis"""
+    df = df.copy()
+
+    # Basic price change
+    df['price_change'] = df['Close'].pct_change()
+    df['price_up'] = df['price_change'] > 0
+
+    # Volume moving averages
+    df['vol_ma20'] = df['Volume'].rolling(20).mean()
+    df['vol_ma5'] = df['Volume'].rolling(5).mean()
+    df['vol_ratio'] = df['Volume'] / df['vol_ma20']
+
+    # Volume direction
+    df['vol_above_avg'] = df['vol_ratio'] > 1.0
+    df['vol_heavy'] = df['vol_ratio'] > 1.5
+    df['vol_extreme'] = df['vol_ratio'] > 2.0
+
+    # ── Livermore's 4 Key Day Types ──────────────────
+    # Day 11 Pattern: Volume UP + Price DOWN = ABNORMAL (distribution warning)
+    df['day11_pattern'] = df['vol_above_avg'] & ~df['price_up']
+
+    # Day 12 Pattern: Volume DOWN + Price UP = weak rally (no conviction)
+    df['day12_pattern'] = ~df['vol_above_avg'] & df['price_up']
+
+    # Day 13 Pattern: Volume UP + Price DOWN again = advance not carried through
+    df['day13_pattern'] = df['vol_above_avg'] & ~df['price_up']
+
+    # Day 14 Pattern: Volume EXTREME + Price DOWN hard = crash / short signal
+    df['day14_pattern'] = df['vol_extreme'] & ~df['price_up'] & (df['price_change'] < -0.02)
+
+    # ── Accumulation Detection ──────────────────────
+    # Price in range + gradually expanding volume
+    df['price_high_20'] = df['High'].rolling(20).max()
+    df['price_low_20'] = df['Low'].rolling(20).min()
+    df['price_range_20'] = (df['price_high_20'] - df['price_low_20']) / df['price_low_20']
+    df['in_range'] = df['price_range_20'] < 0.15  # within 15% range
+
+    # Volume trend (expanding = accumulation)
+    df['vol_expanding'] = df['Volume'].rolling(5).mean() > df['Volume'].rolling(20).mean() * 0.9
+
+    df['accumulation_phase'] = df['in_range'] & df['vol_expanding']
+
+    # ── Breakout Detection ──────────────────────────
+    df['breakout'] = (
+        (df['Close'] > df['price_high_20'].shift(1)) &
+        df['vol_heavy']
+    )
+
+    # ── Distribution Detection ──────────────────────
+    # After a run-up: volume erratic, rallies weak, declines heavy
+    df['price_high_50'] = df['High'].rolling(50).max()
+    df['near_highs'] = df['Close'] > df['price_high_50'] * 0.92
+
+    # Count divergent days in last 5 sessions
+    df['recent_day11'] = df['day11_pattern'].rolling(5).sum()
+    df['recent_day12'] = df['day12_pattern'].rolling(5).sum()
+
+    df['distribution_warning'] = (
+        df['near_highs'] &
+        (df['recent_day11'] >= 2) &
+        (df['recent_day12'] >= 1)
+    )
+
+    # ── Composite Signal Score ──────────────────────
+    # +2 = strong buy, +1 = mild buy, 0 = neutral, -1 = mild short, -2 = strong short
+    score = pd.Series(0, index=df.index, dtype=float)
+
+    # Bullish signals
+    score += df['accumulation_phase'].astype(float) * 1
+    score += df['breakout'].astype(float) * 2
+    score += (df['price_up'] & df['vol_heavy']).astype(float) * 1.5
+
+    # Bearish signals
+    score -= df['day11_pattern'].astype(float) * 1
+    score -= df['day12_pattern'].astype(float) * 0.5
+    score -= df['day14_pattern'].astype(float) * 3
+    score -= df['distribution_warning'].astype(float) * 2
+
+    df['signal_score'] = score.clip(-5, 5)
+
+    # ── Phase Classification ────────────────────────
+    def classify_phase(row):
+        if row['accumulation_phase'] and not row['near_highs']:
+            return 'ACCUMULATION'
+        elif row['breakout']:
+            return 'BREAKOUT'
+        elif row['near_highs'] and not row['distribution_warning']:
+            return 'MARKUP'
+        elif row['distribution_warning']:
+            return 'DISTRIBUTION'
+        elif row['signal_score'] < -2:
+            return 'MARKDOWN'
+        else:
+            return 'NEUTRAL'
+
+    df['phase'] = df.apply(classify_phase, axis=1)
+
+    # ── Livermore Trend Lines ───────────────────────
+    df['pivot_high'] = df['High'].rolling(5, center=True).max() == df['High']
+    df['pivot_low'] = df['Low'].rolling(5, center=True).min() == df['Low']
+
+    # Support / Resistance using recent pivots
+    df['support'] = df['Low'].rolling(20).min()
+    df['resistance'] = df['High'].rolling(20).max()
+
+    return df
+
+
+def get_current_signal(df: pd.DataFrame) -> dict:
+    """Extract the current trading signal"""
+    latest = df.iloc[-1]
+    prev5 = df.iloc[-5:]
+
+    # Day 14 check: multiple distribution signals in last week
+    recent_score = df['signal_score'].iloc[-5:].mean()
+    day14_recent = df['day14_pattern'].iloc[-3:].any()
+
+    # Determine action
+    if day14_recent or (df['distribution_warning'].iloc[-1] and df['signal_score'].iloc[-1] < -2):
+        action = "放空"
+        action_en = "SHORT"
+        action_color = "bear"
+        confidence = min(95, int(abs(df['signal_score'].iloc[-1]) / 5 * 100))
+    elif df['breakout'].iloc[-3:].any() and recent_score > 1:
+        action = "做多"
+        action_en = "LONG"
+        action_color = "bull"
+        confidence = min(90, int(recent_score / 5 * 100))
+    elif df['accumulation_phase'].iloc[-1] and recent_score > 0:
+        action = "觀察累積"
+        action_en = "WATCH"
+        action_color = "gold"
+        confidence = 60
+    elif recent_score < -1:
+        action = "警告"
+        action_en = "CAUTION"
+        action_color = "warn"
+        confidence = int(min(80, abs(recent_score) / 5 * 100))
+    else:
+        action = "中性"
+        action_en = "NEUTRAL"
+        action_color = "gold"
+        confidence = 50
+
+    # Count recent pattern days
+    day11_count = int(df['day11_pattern'].iloc[-5:].sum())
+    day12_count = int(df['day12_pattern'].iloc[-5:].sum())
+    day14_count = int(df['day14_pattern'].iloc[-5:].sum())
+
+    return {
+        'action': action,
+        'action_en': action_en,
+        'action_color': action_color,
+        'confidence': confidence,
+        'phase': latest['phase'],
+        'score': round(float(latest['signal_score']), 2),
+        'vol_ratio': round(float(latest['vol_ratio']), 2),
+        'price_change': round(float(latest['price_change']) * 100, 2),
+        'day11_count': day11_count,
+        'day12_count': day12_count,
+        'day14_count': day14_count,
+        'distribution_warning': bool(latest['distribution_warning']),
+        'breakout': bool(latest['breakout']),
+        'support': round(float(latest['support']), 2),
+        'resistance': round(float(latest['resistance']), 2),
+        'close': round(float(latest['Close']), 2),
+    }
+
+
+def calculate_trade_plan(sig: dict, atr: float) -> dict:
+    """Generate Livermore-style trade plan"""
+    price = sig['close']
+    action = sig['action_en']
+
+    if action == 'LONG':
+        entry = round(price, 2)
+        stop = round(price - 2 * atr, 2)
+        target1 = round(price + 3 * atr, 2)
+        target2 = round(price + 5 * atr, 2)
+        risk = round(price - stop, 2)
+        rr = round((target1 - price) / risk, 1) if risk > 0 else 0
+    elif action == 'SHORT':
+        entry = round(price, 2)
+        stop = round(price + 2 * atr, 2)
+        target1 = round(price - 3 * atr, 2)
+        target2 = round(price - 5 * atr, 2)
+        risk = round(stop - price, 2)
+        rr = round((price - target1) / risk, 1) if risk > 0 else 0
+    else:
+        return {}
+
+    return {
+        'entry': entry,
+        'stop': stop,
+        'target1': target1,
+        'target2': target2,
+        'risk': risk,
+        'rr': rr,
+        'atr': round(atr, 2),
+    }
+
+
+# ─────────────────────────────────────────────
+# CHART BUILDER
+# ─────────────────────────────────────────────
+
+def build_livermore_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
+    """Build the Livermore-style annotated chart"""
+    fig = make_subplots(
+        rows=3, cols=1,
+        shared_xaxes=True,
+        row_heights=[0.55, 0.25, 0.20],
+        vertical_spacing=0.02,
+        subplot_titles=('', '', '')
+    )
+
+    # ── Candlestick ──────────────────────────────
+    fig.add_trace(go.Candlestick(
+        x=df.index,
+        open=df['Open'],
+        high=df['High'],
+        low=df['Low'],
+        close=df['Close'],
+        name='Price',
+        increasing_line_color='#00CC88',
+        decreasing_line_color='#FF4444',
+        increasing_fillcolor='rgba(0,204,136,0.8)',
+        decreasing_fillcolor='rgba(255,68,68,0.8)',
+    ), row=1, col=1)
+
+    # Support / Resistance
+    fig.add_trace(go.Scatter(
+        x=df.index, y=df['support'],
+        line=dict(color='rgba(0,204,136,0.3)', width=1, dash='dot'),
+        name='支撐位', showlegend=False
+    ), row=1, col=1)
+    fig.add_trace(go.Scatter(
+        x=df.index, y=df['resistance'],
+        line=dict(color='rgba(255,68,68,0.3)', width=1, dash='dot'),
+        name='阻力位', showlegend=False
+    ), row=1, col=1)
+
+    # ── Annotations: Day 11/14 patterns ─────────
+    for i, row_data in df.iterrows():
+        if row_data['day14_pattern']:
+            fig.add_annotation(
+                x=i, y=row_data['High'] * 1.01,
+                text="⚡14", showarrow=False,
+                font=dict(color='#FF4444', size=11),
+                row=1, col=1
+            )
+        elif row_data['day11_pattern']:
+            fig.add_annotation(
+                x=i, y=row_data['High'] * 1.01,
+                text="⚠11", showarrow=False,
+                font=dict(color='#FFB347', size=10),
+                row=1, col=1
+            )
+        elif row_data['breakout']:
+            fig.add_annotation(
+                x=i, y=row_data['Low'] * 0.99,
+                text="🚀", showarrow=False,
+                font=dict(size=12),
+                row=1, col=1
+            )
+
+    # Phase background shading
+    phase_colors = {
+        'ACCUMULATION': 'rgba(0,204,136,0.05)',
+        'BREAKOUT': 'rgba(212,175,55,0.08)',
+        'MARKUP': 'rgba(212,175,55,0.04)',
+        'DISTRIBUTION': 'rgba(255,179,71,0.08)',
+        'MARKDOWN': 'rgba(255,68,68,0.06)',
+    }
+
+    # ── Volume bars ──────────────────────────────
+    colors_vol = []
+    for i, row_data in df.iterrows():
+        if row_data['day14_pattern']:
+            colors_vol.append('#FF0000')
+        elif row_data['day11_pattern']:
+            colors_vol.append('#FF6644')
+        elif row_data['day12_pattern']:
+            colors_vol.append('#888800')
+        elif row_data['price_up'] and row_data['vol_heavy']:
+            colors_vol.append('#00CC88')
+        elif row_data['price_up']:
+            colors_vol.append('rgba(0,204,136,0.5)')
+        elif row_data['vol_heavy']:
+            colors_vol.append('rgba(255,68,68,0.8)')
+        else:
+            colors_vol.append('rgba(255,68,68,0.4)')
+
+    fig.add_trace(go.Bar(
+        x=df.index,
+        y=df['Volume'],
+        marker_color=colors_vol,
+        name='Volume',
+        showlegend=False
+    ), row=2, col=1)
+
+    # Vol MA
+    fig.add_trace(go.Scatter(
+        x=df.index, y=df['vol_ma20'],
+        line=dict(color='rgba(212,175,55,0.6)', width=1.5),
+        name='Vol MA20', showlegend=False
+    ), row=2, col=1)
+
+    # ── Signal Score ─────────────────────────────
+    score_colors = ['#00CC88' if s > 0 else '#FF4444' for s in df['signal_score']]
+    fig.add_trace(go.Bar(
+        x=df.index,
+        y=df['signal_score'],
+        marker_color=score_colors,
+        name='信號分數',
+        showlegend=False
+    ), row=3, col=1)
+    fig.add_hline(y=0, line_color='rgba(255,255,255,0.2)', row=3, col=1)
+    fig.add_hline(y=2, line_color='rgba(0,204,136,0.3)', line_dash='dot', row=3, col=1)
+    fig.add_hline(y=-2, line_color='rgba(255,68,68,0.3)', line_dash='dot', row=3, col=1)
+
+    # ── Layout ───────────────────────────────────
+    fig.update_layout(
+        paper_bgcolor='#0A0A0F',
+        plot_bgcolor='#111118',
+        font=dict(family='Share Tech Mono', color='#888899', size=11),
+        title=dict(
+            text=f'<b style="color:#D4AF37;font-size:16px">{ticker} — 利弗莫爾量價分析</b>',
+            x=0.01, y=0.99
+        ),
+        xaxis_rangeslider_visible=False,
+        margin=dict(l=10, r=10, t=40, b=10),
+        height=680,
+        showlegend=False,
+        xaxis3=dict(
+            showgrid=True,
+            gridcolor='rgba(255,255,255,0.05)',
+            zeroline=False,
+        ),
+    )
+
+    for i in range(1, 4):
+        fig.update_xaxes(
+            gridcolor='rgba(255,255,255,0.05)',
+            zerolinecolor='rgba(255,255,255,0.1)',
+            showgrid=True,
+            row=i, col=1
+        )
+        fig.update_yaxes(
+            gridcolor='rgba(255,255,255,0.05)',
+            zerolinecolor='rgba(255,255,255,0.1)',
+            showgrid=True,
+            row=i, col=1
+        )
+
+    # Row labels
+    fig.add_annotation(x=0, xref='paper', y=1, yref='paper',
+        text="<b>K線圖</b>", showarrow=False,
+        font=dict(color='#D4AF37', size=10), xanchor='left')
+    fig.add_annotation(x=0, xref='paper', y=0.42, yref='paper',
+        text="<b>成交量</b>", showarrow=False,
+        font=dict(color='#D4AF37', size=10), xanchor='left')
+    fig.add_annotation(x=0, xref='paper', y=0.17, yref='paper',
+        text="<b>利弗莫爾信號</b>", showarrow=False,
+        font=dict(color='#D4AF37', size=10), xanchor='left')
+
+    return fig
+
+
+# ─────────────────────────────────────────────
+# SIDEBAR
+# ─────────────────────────────────────────────
+
+with st.sidebar:
+    st.markdown("""
+    <div style='font-family:Bebas Neue,sans-serif;font-size:1.8rem;
+                color:#D4AF37;letter-spacing:0.15em;margin-bottom:4px;'>
+        利弗莫爾系統
+    </div>
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;
+                color:#555566;letter-spacing:0.2em;margin-bottom:20px;'>
+        LIVERMORE VOLUME · PRICE SYSTEM
+    </div>
+    """, unsafe_allow_html=True)
+
+    ticker = st.text_input("股票代號 / Ticker", value="TSLA",
+                           help="輸入股票代號，例如 TSLA, AAPL, SPY").upper().strip()
+
+    period_map = {
+        "3個月 (3M)": "3mo",
+        "6個月 (6M)": "6mo",
+        "1年 (1Y)": "1y",
+        "2年 (2Y)": "2y",
+    }
+    period_label = st.selectbox("時間週期", list(period_map.keys()), index=1)
+    period = period_map[period_label]
+
+    interval_map = {
+        "日線 (1D)": "1d",
+        "週線 (1W)": "1wk",
+    }
+    interval_label = st.selectbox("K線週期", list(interval_map.keys()), index=0)
+    interval = interval_map[interval_label]
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+    st.markdown("""
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;
+                color:#555566;letter-spacing:0.15em;margin-bottom:10px;'>
+        訊號靈敏度設定
+    </div>
+    """, unsafe_allow_html=True)
+
+    vol_threshold = st.slider("成交量倍數閾值", 1.2, 3.0, 1.5, 0.1,
+                              help="高於此倍數視為放量")
+    dist_days = st.slider("分銷偵測天數", 3, 10, 5,
+                          help="掃描最近N天的背離日")
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+    analyze_btn = st.button("🔍  分析市場", use_container_width=True)
+
+    st.markdown("""
+    <div style='margin-top:24px;padding:14px;background:#111118;
+                border:1px solid #2A2A3A;border-radius:6px;'>
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.6rem;
+                color:#D4AF37;letter-spacing:0.15em;margin-bottom:8px;'>
+        利弗莫爾四大異常日
+    </div>
+    <div style='font-size:0.7rem;color:#888899;line-height:1.8;'>
+        ⚠️ <b style='color:#FFB347'>第11日</b> 量增價跌 — 異常<br>
+        📉 <b style='color:#888899'>第12日</b> 量縮價漲 — 無力<br>
+        🔄 <b style='color:#888899'>第13日</b> 量增價跌 — 未延續<br>
+        ⚡ <b style='color:#FF4444'>第14日</b> 極量暴跌 — 放空!
+    </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# MAIN CONTENT
+# ─────────────────────────────────────────────
+
+st.markdown("""
+<div class='main-header'>
+    <div class='main-title'>利弗莫爾量價系統</div>
+    <div class='main-subtitle'>JESSE LIVERMORE · VOLUME PRICE DIVERGENCE · SPECULATIVE CHART SYSTEM</div>
+</div>
+""", unsafe_allow_html=True)
+
+# ─────────────────────────────────────────────
+# DATA LOADING
+# ─────────────────────────────────────────────
+
+if 'data' not in st.session_state:
+    st.session_state.data = None
+    st.session_state.ticker_loaded = None
+
+@st.cache_data(ttl=300)
+def load_data(ticker, period, interval):
+    try:
+        df = yf.download(ticker, period=period, interval=interval, progress=False)
+        if df.empty:
+            return None
+        df.columns = [c[0] if isinstance(c, tuple) else c for c in df.columns]
+        df = df.dropna()
+        return df
+    except Exception as e:
+        return None
+
+# Auto-load on first run or when button clicked
+if analyze_btn or st.session_state.data is None:
+    with st.spinner(f"正在下載 {ticker} 數據..."):
+        df_raw = load_data(ticker, period, interval)
+    if df_raw is not None:
+        st.session_state.data = df_raw
+        st.session_state.ticker_loaded = ticker
+    else:
+        st.error(f"❌ 無法載入 {ticker} 數據，請確認股票代號是否正確。")
+        st.stop()
+
+df_raw = st.session_state.data
+ticker_loaded = st.session_state.ticker_loaded
+
+# Run analysis
+df = calculate_livermore_signals(df_raw)
+sig = get_current_signal(df)
+
+# ATR for trade plan
+high_low = df['High'] - df['Low']
+high_close = (df['High'] - df['Close'].shift()).abs()
+low_close = (df['Low'] - df['Close'].shift()).abs()
+atr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1).rolling(14).mean().iloc[-1]
+trade_plan = calculate_trade_plan(sig, float(atr))
+
+
+# ─────────────────────────────────────────────
+# TOP SIGNAL ROW
+# ─────────────────────────────────────────────
+
+col1, col2, col3, col4, col5 = st.columns([2, 1.5, 1.5, 1.5, 1.5])
+
+with col1:
+    phase_css = {
+        'ACCUMULATION': 'phase-acc', 'BREAKOUT': 'phase-bull',
+        'MARKUP': 'phase-bull', 'DISTRIBUTION': 'phase-dist',
+        'MARKDOWN': 'phase-bear', 'NEUTRAL': 'phase-acc'
+    }
+    phase_zh = {
+        'ACCUMULATION': '累積期', 'BREAKOUT': '突破期',
+        'MARKUP': '主升期', 'DISTRIBUTION': '分銷期',
+        'MARKDOWN': '下跌期', 'NEUTRAL': '中性'
+    }
+    color_class = sig['action_color']
+    action_card_color = {'bull': 'bullish', 'bear': 'bearish', 'warn': 'warning', 'gold': 'neutral'}[color_class]
+
+    st.markdown(f"""
+    <div class='signal-card {action_card_color}'>
+        <div class='signal-title'>當前信號 · CURRENT SIGNAL</div>
+        <div class='signal-value {color_class}'>{sig['action']}</div>
+        <div style='margin-top:8px;'>
+            <span class='phase-badge {phase_css.get(sig["phase"], "phase-acc")}'>
+                {phase_zh.get(sig['phase'], sig['phase'])}
+            </span>
+        </div>
+        <div class='signal-desc'>{ticker_loaded} · 信心度 {sig['confidence']}%</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col2:
+    score_color = 'bull' if sig['score'] > 0 else 'bear' if sig['score'] < 0 else 'gold'
+    st.markdown(f"""
+    <div class='signal-card neutral'>
+        <div class='signal-title'>利弗莫爾分數</div>
+        <div class='signal-value {score_color}'>{sig['score']:+.1f}</div>
+        <div class='signal-desc'>範圍 -5 至 +5</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col3:
+    vol_color = 'bear' if sig['vol_ratio'] > vol_threshold else 'bull' if sig['vol_ratio'] < 0.8 else 'gold'
+    st.markdown(f"""
+    <div class='signal-card neutral'>
+        <div class='signal-title'>成交量倍數</div>
+        <div class='signal-value {vol_color}'>{sig['vol_ratio']}x</div>
+        <div class='signal-desc'>相對20日均量</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col4:
+    px_color = 'bull' if sig['price_change'] > 0 else 'bear'
+    px_sign = "+" if sig['price_change'] > 0 else ""
+    st.markdown(f"""
+    <div class='signal-card neutral'>
+        <div class='signal-title'>日內漲跌</div>
+        <div class='signal-value {px_color}'>{px_sign}{sig['price_change']}%</div>
+        <div class='signal-desc'>收盤 ${sig['close']}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col5:
+    d11_color = 'bear' if sig['day11_count'] >= 2 else 'warn' if sig['day11_count'] == 1 else 'gold'
+    st.markdown(f"""
+    <div class='signal-card neutral'>
+        <div class='signal-title'>5日異常日</div>
+        <div class='signal-value {d11_color}'>{sig['day11_count'] + sig['day12_count'] + sig['day14_count']}</div>
+        <div class='signal-desc'>11日:{sig['day11_count']} 12日:{sig['day12_count']} 14日:{sig['day14_count']}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# TABS
+# ─────────────────────────────────────────────
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📊  量價圖表",
+    "⚡  交易計劃",
+    "🔍  信號分析",
+    "📚  利弗莫爾法則"
+])
+
+# ── TAB 1: Chart ─────────────────────────────
+with tab1:
+    fig = build_livermore_chart(df, ticker_loaded)
+    st.plotly_chart(fig, use_container_width=True)
+
+    # Pattern legend
+    st.markdown("""
+    <div style='display:flex;gap:16px;flex-wrap:wrap;padding:12px;
+                background:#111118;border-radius:6px;border:1px solid #2A2A3A;'>
+        <span style='font-family:Share Tech Mono,monospace;font-size:0.7rem;color:#888899;'>
+            圖例：
+        </span>
+        <span style='font-size:0.72rem;color:#FFB347;'>⚠11 = 第11日異常（量增價跌）</span>
+        <span style='font-size:0.72rem;color:#FF4444;'>⚡14 = 第14日崩潰（極量暴跌）</span>
+        <span style='font-size:0.72rem;color:#00CC88;'>🚀 = 有效突破</span>
+        <span style='font-size:0.72rem;color:#D4AF37;'>金線 = 20日均量</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ── TAB 2: Trade Plan ────────────────────────
+with tab2:
+    if trade_plan:
+        action_zh = {"LONG": "做多", "SHORT": "放空"}.get(sig['action_en'], "")
+        plan_color = 'bullish' if sig['action_en'] == 'LONG' else 'bearish'
+
+        st.markdown(f"""
+        <div class='signal-card {plan_color}'>
+            <div class='signal-title'>利弗莫爾交易計劃 · {ticker_loaded}</div>
+            <div class='signal-value {"bull" if sig["action_en"]=="LONG" else "bear"}'>
+                {action_zh} ({sig['action_en']})
+            </div>
+            <div class='signal-desc'>信心度 {sig['confidence']}% · ATR: ${trade_plan['atr']}</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown(f"""
+            <div class='signal-card neutral'>
+                <div class='signal-title'>進場點</div>
+                <div class='signal-value gold'>${trade_plan['entry']}</div>
+                <div class='signal-desc'>市價或突破確認後進場</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with c2:
+            st.markdown(f"""
+            <div class='signal-card bearish'>
+                <div class='signal-title'>止損點</div>
+                <div class='signal-value bear'>${trade_plan['stop']}</div>
+                <div class='signal-desc'>風險 ${trade_plan['risk']} · 2× ATR</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with c3:
+            st.markdown(f"""
+            <div class='signal-card bullish'>
+                <div class='signal-title'>目標一 / 目標二</div>
+                <div class='signal-value bull'>${trade_plan['target1']}</div>
+                <div class='signal-desc'>T2: ${trade_plan['target2']} · 風報比 {trade_plan['rr']}:1</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+        # Support / Resistance
+        sr_c1, sr_c2 = st.columns(2)
+        with sr_c1:
+            st.markdown(f"""
+            <div class='alert-box green'>
+                <div class='alert-title' style='color:#00CC88;'>📗 支撐位 (20日低點)</div>
+                <div style='font-family:Bebas Neue,sans-serif;font-size:1.8rem;color:#00CC88;'>
+                    ${sig['support']}
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+        with sr_c2:
+            st.markdown(f"""
+            <div class='alert-box'>
+                <div class='alert-title' style='color:#FF4444;'>📕 阻力位 (20日高點)</div>
+                <div style='font-family:Bebas Neue,sans-serif;font-size:1.8rem;color:#FF4444;'>
+                    ${sig['resistance']}
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        # Livermore rule reminder
+        st.markdown("""
+        <div class='alert-box amber' style='margin-top:16px;'>
+            <div class='alert-title' style='color:#FFB347;'>⚖️ 利弗莫爾風控原則</div>
+            <div style='font-size:0.78rem;color:#E8E8F0;line-height:1.8;margin-top:6px;'>
+                1. 市場必須先<b>向你證明</b>方向，才能進場。<br>
+                2. 止損是神聖的——永遠不要移動止損<b>對抗你</b>的倉位。<br>
+                3. 讓利潤奔跑，在<b>強勢中分批出場</b>，而不是在弱勢中逃跑。<br>
+                4. 當成交量無法支撐價格行動時，<b>趨勢正在死亡</b>。
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    else:
+        st.markdown("""
+        <div class='alert-box amber'>
+            <div class='alert-title' style='color:#FFB347;'>⏳ 等待明確信號</div>
+            <div style='font-size:0.8rem;color:#E8E8F0;margin-top:4px;'>
+                當前市場處於中性或觀察階段。利弗莫爾教導我們：<br>
+                「不做任何事也是一個決定，通常是最好的決定。」
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+
+# ── TAB 3: Signal Analysis ───────────────────
+with tab3:
+    st.markdown("### 近期量價背離偵測")
+
+    # Last 20 days signal table
+    recent = df.tail(20)[['Close', 'Volume', 'vol_ratio', 'price_change',
+                            'day11_pattern', 'day12_pattern', 'day14_pattern',
+                            'breakout', 'distribution_warning', 'signal_score', 'phase']].copy()
+
+    recent['日期'] = recent.index.strftime('%m/%d')
+    recent['收盤'] = recent['Close'].round(2)
+    recent['量比'] = recent['vol_ratio'].round(2)
+    recent['漲跌%'] = (recent['price_change'] * 100).round(2)
+    recent['第11日'] = recent['day11_pattern'].apply(lambda x: '⚠️ 是' if x else '—')
+    recent['第12日'] = recent['day12_pattern'].apply(lambda x: '📉 是' if x else '—')
+    recent['第14日'] = recent['day14_pattern'].apply(lambda x: '⚡ 是' if x else '—')
+    recent['突破'] = recent['breakout'].apply(lambda x: '🚀 是' if x else '—')
+    recent['分銷'] = recent['distribution_warning'].apply(lambda x: '🔴 是' if x else '—')
+    recent['信號分'] = recent['signal_score'].round(1)
+
+    phase_zh2 = {
+        'ACCUMULATION': '累積', 'BREAKOUT': '突破',
+        'MARKUP': '主升', 'DISTRIBUTION': '分銷',
+        'MARKDOWN': '下跌', 'NEUTRAL': '中性'
+    }
+    recent['階段'] = recent['phase'].map(phase_zh2)
+
+    display_cols = ['日期', '收盤', '量比', '漲跌%', '第11日', '第12日', '第14日', '突破', '分銷', '信號分', '階段']
+    st.dataframe(
+        recent[display_cols].tail(15),
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            '信號分': st.column_config.NumberColumn(format="%.1f"),
+            '漲跌%': st.column_config.NumberColumn(format="%.2f%%"),
+            '量比': st.column_config.NumberColumn(format="%.2fx"),
+        }
+    )
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+    # Phase distribution
+    st.markdown("### 市場階段分佈")
+    phase_counts = df['phase'].value_counts()
+    phase_fig = go.Figure(go.Bar(
+        x=[phase_zh2.get(p, p) for p in phase_counts.index],
+        y=phase_counts.values,
+        marker_color=['#00CC88', '#D4AF37', '#D4AF37', '#FFB347', '#FF4444', '#888899'][:len(phase_counts)],
+        text=phase_counts.values,
+        textposition='outside',
+        textfont=dict(color='#E8E8F0'),
+    ))
+    phase_fig.update_layout(
+        paper_bgcolor='#0A0A0F',
+        plot_bgcolor='#111118',
+        font=dict(family='Share Tech Mono', color='#888899'),
+        height=300,
+        margin=dict(l=10, r=10, t=20, b=10),
+        xaxis=dict(gridcolor='rgba(255,255,255,0.05)'),
+        yaxis=dict(gridcolor='rgba(255,255,255,0.05)'),
+    )
+    st.plotly_chart(phase_fig, use_container_width=True)
+
+
+# ── TAB 4: Livermore Rules ───────────────────
+with tab4:
+    st.markdown("### 利弗莫爾八大市場法則")
+
+    rules = [
+        ("市場以行為說話", "不在乎人們說什麼。觀察價格和成交量做了什麼。當行為改變時，趨勢正在準備改變。"),
+        ("每一次大動作都從安靜的累積開始", "專業人士緩慢、悄無聲息且耐心買入。這是「裝載階段」——大眾從未察覺。"),
+        ("突破不是開始——它是確認", "當股票伴隨著強勁成交量衝出區間時，那是動作的證明。在市場證明自己時進場，而不是之前。"),
+        ("強勢必須接續強勢", "突破後的下一次回調才是真正的考驗。如果價格守住且成交量控制得宜，趨勢就是健康的。"),
+        ("最快的獲利發生在趨勢中段", "早期階段緩慢。晚期階段危險。中期階段是賺錢的地方。這就是「阻力最小的線」。"),
+        ("分銷對業餘人士是隱形的", "價格仍在上漲…但成交量變得不穩定。上漲乏力。下跌加劇。專業人士在強勢中賣出。"),
+        ("在下跌趨勢開始前，市場會設下最後陷阱", "伴隨著疲弱成交量的弱勢反彈。看起來像是復甦——但並非如此。這是準備放空的時刻。"),
+        ("下跌趨勢是上漲趨勢的鏡像", "更高的低點→更低的高點。下跌時成交量沉重，上漲時成交量疲弱。相同的邏輯——反轉。"),
+    ]
+
+    for i, (title, desc) in enumerate(rules, 1):
+        st.markdown(f"""
+        <div class='rule-item'>
+            <div class='rule-num'>{i:02d}</div>
+            <div>
+                <div style='font-family:Share Tech Mono,monospace;font-size:0.78rem;
+                            color:#D4AF37;margin-bottom:4px;letter-spacing:0.05em;'>
+                    {title}
+                </div>
+                <div class='rule-text'>{desc}</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+    st.markdown("""
+    <div style='padding:20px;background:#111118;border:1px solid #2A2A3A;
+                border-radius:8px;border-left:4px solid #D4AF37;'>
+        <div style='font-family:Bebas Neue,sans-serif;font-size:1.2rem;
+                    color:#D4AF37;letter-spacing:0.1em;margin-bottom:12px;'>
+            利弗莫爾核心量價背離規則
+        </div>
+        <div style='display:grid;grid-template-columns:1fr 1fr;gap:12px;'>
+            <div style='background:#0A0A0F;padding:14px;border-radius:6px;border:1px solid #2A2A3A;'>
+                <div style='color:#00CC88;font-family:Share Tech Mono,monospace;
+                            font-size:0.7rem;margin-bottom:6px;'>健康趨勢</div>
+                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
+                    ✅ 上漲時：量增價升<br>
+                    ✅ 下跌時：量縮價跌（正常回調）
+                </div>
+            </div>
+            <div style='background:#0A0A0F;padding:14px;border-radius:6px;border:1px solid #2A2A3A;'>
+                <div style='color:#FFB347;font-family:Share Tech Mono,monospace;
+                            font-size:0.7rem;margin-bottom:6px;'>分銷警告</div>
+                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
+                    ⚠️ 上漲時：量縮價升（買盤疲弱）<br>
+                    ⚠️ 下跌時：量增價跌（賣壓沉重）
+                </div>
+            </div>
+            <div style='background:#0A0A0F;padding:14px;border-radius:6px;
+                        border:1px solid #2A2A3A;grid-column:1/-1;'>
+                <div style='color:#FF4444;font-family:Share Tech Mono,monospace;
+                            font-size:0.7rem;margin-bottom:6px;'>放空觸發條件（第14日）</div>
+                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
+                    🔴 連續放量但價格無法創新高<br>
+                    🔴 大量出現時價格反而急跌（跌幅 > 2%）<br>
+                    🔴 前述配合2個以上「第11日」異常 → 確認放空信號
+                </div>
+            </div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+# ─────────────────────────────────────────────
+# FOOTER
+# ─────────────────────────────────────────────
+st.markdown("""
+<div style='text-align:center;padding:24px;margin-top:32px;
+            border-top:1px solid #2A2A3A;'>
+    <div style='font-family:Bebas Neue,sans-serif;font-size:1rem;
+                color:#D4AF37;letter-spacing:0.2em;opacity:0.5;'>
+        利弗莫爾量價系統 · LIVERMORE SPECULATIVE CHART SYSTEM
+    </div>
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.6rem;
+                color:#555566;letter-spacing:0.15em;margin-top:4px;'>
+        ⚠️ 本工具僅供教育及研究用途，不構成投資建議。交易有風險，入市需謹慎。
+    </div>
+</div>
+""", unsafe_allow_html=True)
