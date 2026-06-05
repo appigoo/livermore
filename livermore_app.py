@@ -1798,74 +1798,368 @@ with tab4:
             )
             st.markdown(full_html, unsafe_allow_html=True)
 
-# ── TAB 5: Livermore Rules ───────────────────
+# ── TAB 5: Livermore Master System ──────────
 with tab5:
-    st.markdown("### 利弗莫爾八大市場法則")
 
-    rules = [
-        ("市場以行為說話", "不在乎人們說什麼。觀察價格和成交量做了什麼。當行為改變時，趨勢正在準備改變。"),
-        ("每一次大動作都從安靜的累積開始", "專業人士緩慢、悄無聲息且耐心買入。這是「裝載階段」——大眾從未察覺。"),
-        ("突破不是開始——它是確認", "當股票伴隨著強勁成交量衝出區間時，那是動作的證明。在市場證明自己時進場，而不是之前。"),
-        ("強勢必須接續強勢", "突破後的下一次回調才是真正的考驗。如果價格守住且成交量控制得宜，趨勢就是健康的。"),
-        ("最快的獲利發生在趨勢中段", "早期階段緩慢。晚期階段危險。中期階段是賺錢的地方。這就是「阻力最小的線」。"),
-        ("分銷對業餘人士是隱形的", "價格仍在上漲…但成交量變得不穩定。上漲乏力。下跌加劇。專業人士在強勢中賣出。"),
-        ("在下跌趨勢開始前，市場會設下最後陷阱", "伴隨著疲弱成交量的弱勢反彈。看起來像是復甦——但並非如此。這是準備放空的時刻。"),
-        ("下跌趨勢是上漲趨勢的鏡像", "更高的低點→更低的高點。下跌時成交量沉重，上漲時成交量疲弱。相同的邏輯——反轉。"),
-    ]
+    subtab_a, subtab_b, subtab_c = st.tabs([
+        "📋  六大交易策略",
+        "🧠  操盤紀律",
+        "✅  即時紀律檢查",
+    ])
 
-    for i, (title, desc) in enumerate(rules, 1):
+    # ── SUBTAB A: Six Strategies ─────────────
+    with subtab_a:
+        st.markdown("""
+        <div style='font-family:Bebas Neue,sans-serif;font-size:1.6rem;color:#D4AF37;
+                    letter-spacing:0.12em;margin-bottom:4px;'>
+            利弗莫爾六大交易策略
+        </div>
+        <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;color:#555566;
+                    letter-spacing:0.2em;margin-bottom:20px;'>
+            JESSE LIVERMORE · SIX CORE TRADING PRINCIPLES
+        </div>
+        """, unsafe_allow_html=True)
+
+        SIX_STRATS = [
+            {
+                "num": "01",
+                "title": "靠主要波動獲利，而非日常起伏",
+                "title_en": "RIDE THE MAJOR MOVE",
+                "color": "#D4AF37",
+                "body": "股票交易者要想盈利，不是靠股價起伏，而是靠主要波動。不靠解盤，而靠評估整個市場和市場趨勢。",
+                "apply": "本系統「信號分數」即為主要波動強度指標。分數絕對值 ≥ 2 才代表主要波動開始，±1 以內屬於雜訊，不進場。",
+                "signal_check": lambda s: abs(s['score']) >= 2,
+                "check_label": "主要波動確認（|信號分| ≥ 2）",
+            },
+            {
+                "num": "02",
+                "title": "大盤趨勢優先，逆勢者必敗",
+                "title_en": "TRADE WITH THE MARKET TREND",
+                "color": "#00CC88",
+                "body": "交易的根基是以研究大盤趨勢為核心。一定要等到大盤上漲時才買進，大盤下跌時才做空。市場猶疑不決時，選擇呆在場外。每年僅有廖廖可數的幾次機會，只有這些時機才可以下場操作。",
+                "apply": "QQQ/SPY 過濾器正是此原則的數字化實現。嚴格模式下：牛市只做多，熊市只放空，混合市不操作。回測顯示過濾器令勝率從 43% 升至 75%。",
+                "signal_check": lambda s: not s.get('filter_blocked', False),
+                "check_label": "大盤方向與信號一致（未被過濾器屏蔽）",
+            },
+            {
+                "num": "03",
+                "title": "追隨領頭羊，不看落後股",
+                "title_en": "FOLLOW THE LEADERS",
+                "color": "#FFB347",
+                "body": "準備進行股票操作時，一定要追隨領頭羊。關注的重點應該是那些領頭行業和強勢行業中的領頭股票。領頭羊股票的一個重要特徵是突破阻力區域、率先創造新的最高價格。",
+                "apply": "本系統的「突破信號」(🚀) 正是領頭羊特徵——股價突破20日高點且成交量 > 1.3x 均量。多股票總覽中可快速識別哪隻股票正在領漲。",
+                "signal_check": lambda s: s.get('breakout', False) or s['phase'] in ('BREAKOUT', 'MARKUP'),
+                "check_label": "該股具備領頭羊特徵（突破或主升期）",
+            },
+            {
+                "num": "04",
+                "title": "嚴格止損，首次虧損控制在10%以內",
+                "title_en": "EXECUTE THE STOP LOSS",
+                "color": "#FF4444",
+                "body": "堅決執行止損規則。利弗莫爾把自己的首次損失控制在10%以內。確保投機事業持續下去的唯一抉擇是，小心守護自己的資本帳戶，決不允許虧損大到足以威脅未來操作的程度。留得青山在，不怕沒柴燒。",
+                "apply": "本系統交易計劃使用 2×ATR 止損，通常相當於股價的 3%–8%，符合利弗莫爾的10%上限原則。切記：止損是進場前設好的，不是進場後再猶豫的。",
+                "signal_check": lambda s: s.get('atr', 0) > 0,
+                "check_label": "ATR 止損已計算（見交易計劃頁籤）",
+            },
+            {
+                "num": "05",
+                "title": "金字塔加碼：第一筆獲利後才加碼",
+                "title_en": "PYRAMID ON STRENGTH",
+                "color": "#00AAFF",
+                "body": "股票永遠不會太高，高到讓你不能開始買進，也不會低到不能開始賣出。但是在第一筆交易後，除非第一筆出現利潤，否則別做第二筆。只有當股價不斷上漲的情況下，才繼續購買更多的股份。絕不攤低虧損的頭寸。",
+                "apply": "在本系統中，突破信號 (🚀) 後首次進場為「探路倉」（50%倉位）。只有收盤站穩突破位 3 天後，信號分數仍 ≥ 1.5，才加碼至滿倉。絕不在虧損時加碼。",
+                "signal_check": lambda s: s['action_en'] in ('LONG', 'SHORT') and not s.get('filter_blocked'),
+                "check_label": "信號方向明確且未被屏蔽（可考慮初始倉位）",
+            },
+            {
+                "num": "06",
+                "title": "避開低價股，大利潤來自大波動",
+                "title_en": "AVOID CHEAP STOCKS",
+                "color": "#888899",
+                "body": "避免購買那些低價的股票。大筆的利潤是在大的價格起伏中獲得的，它通常不會來自那些低價的股票。",
+                "apply": "本系統建議股價 > $20 的標的。低價股波動雖大，但 ATR 金額小、流動性差、機構少，利弗莫爾信號的準確性顯著下降。自選股清單應聚焦於高流通量的主流股。",
+                "signal_check": lambda s: s['close'] >= 20,
+                "check_label": "股價 ≥ $20（高質素標的）",
+            },
+        ]
+
+        for strat in SIX_STRATS:
+            s_color = strat['color']
+            # Run live check against active ticker signal
+            try:
+                check_pass = strat['signal_check'](sig)
+            except Exception:
+                check_pass = None
+
+            check_html = ""
+            if check_pass is True:
+                check_html = (
+                    f"<div style='background:rgba(0,204,136,0.08);border:1px solid rgba(0,204,136,0.3);"
+                    f"border-radius:4px;padding:6px 12px;margin-top:10px;font-size:0.7rem;"
+                    f"color:#00CC88;font-family:Share Tech Mono,monospace;'>"
+                    f"✅ {ticker_loaded} 符合此條件：{strat['check_label']}</div>"
+                )
+            elif check_pass is False:
+                check_html = (
+                    f"<div style='background:rgba(255,68,68,0.08);border:1px solid rgba(255,68,68,0.3);"
+                    f"border-radius:4px;padding:6px 12px;margin-top:10px;font-size:0.7rem;"
+                    f"color:#FF6666;font-family:Share Tech Mono,monospace;'>"
+                    f"⚠️ {ticker_loaded} 目前不符合：{strat['check_label']}</div>"
+                )
+
+            card = (
+                f"<div class='rule-item' style='border-left:4px solid {s_color};margin-bottom:12px;'>"
+                f"<div class='rule-num' style='color:{s_color};'>{strat['num']}</div>"
+                f"<div style='flex:1;'>"
+                f"<div style='font-family:Share Tech Mono,monospace;font-size:0.62rem;"
+                f"color:{s_color};letter-spacing:0.15em;margin-bottom:3px;'>{strat['title_en']}</div>"
+                f"<div style='font-family:Bebas Neue,sans-serif;font-size:1rem;color:#E8E8F0;"
+                f"letter-spacing:0.06em;margin-bottom:8px;'>{strat['title']}</div>"
+                f"<div style='font-size:0.76rem;color:#AAAABC;line-height:1.75;'>{strat['body']}</div>"
+                f"<div style='margin-top:10px;padding:10px 12px;background:rgba(212,175,55,0.05);"
+                f"border-left:2px solid {s_color};border-radius:0 4px 4px 0;"
+                f"font-size:0.72rem;color:#D4AF37;line-height:1.7;'>"
+                f"<span style='font-family:Share Tech Mono,monospace;font-size:0.6rem;"
+                f"letter-spacing:0.12em;color:#888899;'>系統應用 →</span><br>{strat['apply']}</div>"
+                f"{check_html}"
+                f"</div></div>"
+            )
+            st.markdown(card, unsafe_allow_html=True)
+
+    # ── SUBTAB B: Discipline ─────────────────
+    with subtab_b:
+        st.markdown("""
+        <div style='font-family:Bebas Neue,sans-serif;font-size:1.6rem;color:#D4AF37;
+                    letter-spacing:0.12em;margin-bottom:4px;'>
+            利弗莫爾操盤紀律
+        </div>
+        <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;color:#555566;
+                    letter-spacing:0.2em;margin-bottom:20px;'>
+            TRADING DISCIPLINE · THE INNER GAME
+        </div>
+        """, unsafe_allow_html=True)
+
+        DISCIPLINES = [
+            {
+                "icon": "📓",
+                "title": "誠實記錄，廣泛檢討",
+                "color": "#D4AF37",
+                "body": "利弗莫爾廣泛檢討其所有操作，尤其是發生虧損的操作，這是他最為堅持的特質之一，並且在事業生涯之初就刻意培養這種習慣。避免重犯過去相同的錯誤，防範將來繼續發生損失。",
+                "action": "每筆交易後，記錄：進場理由、信號類型、大盤環境、結果、教訓。勝負都要記，敗仗更要記。",
+            },
+            {
+                "icon": "💰",
+                "title": "拿出一半利潤做現金準備",
+                "color": "#00CC88",
+                "body": "利弗莫爾強烈遵守的紀律是：拿出一半的利潤做為現金準備，這些利潤通常來自獲利高達一倍的操作。有了現金準備，就不會破產，也能在市況反轉時，供應所需的資金。",
+                "action": "倉位獲利 +100% 時，提取50%利潤出金或放入穩定資產，剩餘繼續持有。此舉確保最壞情況也不會全數歸零。",
+            },
+            {
+                "icon": "⏸️",
+                "title": "耐心等待，不是每天都要操作",
+                "color": "#FFB347",
+                "body": "每天或者每個星期都操作，是失敗者的玩法。當市場缺乏大好機會，經常休息和度假，在利弗莫爾是健康的事情。有時退居場邊，可以比日復一日不斷觀察小波動，更能看清重大的變化。",
+                "action": "本系統信號分數在 -1 至 +1 之間時，視為「無明確機會」，應保持觀望。一年中真正值得操作的次數不超過4–5次。",
+            },
+            {
+                "icon": "🌅",
+                "title": "晨間研究，清醒頭腦決策",
+                "color": "#00AAFF",
+                "body": "利弗莫爾每天清晨在住處閉門研究，時間通常選在早餐前一兩個小時。獨處的這段寧靜的時光，沒人打擾，對他來說十分重要。他可以分析經濟狀況、前一天的新聞，然後決定應該採取的適當行動。",
+                "action": "每天開盤前30分鐘，使用本系統：① 確認大盤環境（QQQ/SPY過濾器）② 掃描自選股信號 ③ 決定當日是否有操作機會，並寫下理由。",
+            },
+            {
+                "icon": "🧘",
+                "title": "遠離雜音，獨立思考",
+                "color": "#888899",
+                "body": "利弗莫爾不允許別人談話打擾他的思路。到了辦公室，他不準助手在工作時間講話。利弗莫爾喜歡安靜，尤其是在工作時間。",
+                "action": "作決策時，關掉財經直播、社交媒體、群組討論。讓數據說話，讓系統說話。利弗莫爾說：「市場告訴我它要做什麼，我不需要別人的意見。」",
+            },
+            {
+                "icon": "📊",
+                "title": "自己動腦，自行決定",
+                "color": "#D4AF37",
+                "body": "以誠實的態度保持正確的紀錄，自己動腦筋思考，自行做成決定，都是利弗莫爾嚴格遵守的重要紀律。",
+                "action": "本系統提供信號和分析框架，但最終決策必須由你自己做出。不要因為「系統說做多」就盲目跟從——你必須理解每個信號背後的邏輯，才能在市場意外時靈活應對。",
+            },
+        ]
+
+        for d in DISCIPLINES:
+            d_color = d['color']
+            card = (
+                f"<div style='background:#151520;border:1px solid #2A2A3A;"
+                f"border-left:4px solid {d_color};border-radius:8px;"
+                f"padding:18px;margin-bottom:12px;'>"
+                f"<div style='display:flex;gap:14px;align-items:flex-start;'>"
+                f"<div style='font-size:1.8rem;line-height:1;'>{d['icon']}</div>"
+                f"<div style='flex:1;'>"
+                f"<div style='font-family:Bebas Neue,sans-serif;font-size:1.05rem;"
+                f"color:{d_color};letter-spacing:0.08em;margin-bottom:8px;'>{d['title']}</div>"
+                f"<div style='font-size:0.76rem;color:#AAAABC;line-height:1.75;"
+                f"margin-bottom:10px;'>{d['body']}</div>"
+                f"<div style='padding:10px 12px;background:rgba(212,175,55,0.05);"
+                f"border-left:2px solid {d_color};border-radius:0 4px 4px 0;"
+                f"font-size:0.72rem;color:#E8E8F0;line-height:1.7;'>"
+                f"<span style='font-family:Share Tech Mono,monospace;font-size:0.58rem;"
+                f"color:#888899;letter-spacing:0.12em;'>實際執行 →</span><br>{d['action']}"
+                f"</div></div></div></div>"
+            )
+            st.markdown(card, unsafe_allow_html=True)
+
+    # ── SUBTAB C: Live Discipline Checker ───
+    with subtab_c:
         st.markdown(f"""
-        <div class='rule-item'>
-            <div class='rule-num'>{i:02d}</div>
-            <div>
-                <div style='font-family:Share Tech Mono,monospace;font-size:0.78rem;
-                            color:#D4AF37;margin-bottom:4px;letter-spacing:0.05em;'>
-                    {title}
-                </div>
-                <div class='rule-text'>{desc}</div>
+        <div style='font-family:Bebas Neue,sans-serif;font-size:1.6rem;color:#D4AF37;
+                    letter-spacing:0.12em;margin-bottom:4px;'>
+            即時紀律檢查 · {ticker_loaded}
+        </div>
+        <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;color:#555566;
+                    letter-spacing:0.2em;margin-bottom:16px;'>
+            LIVE DISCIPLINE CHECK — 進場前必過的六關
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Build checklist from current signal
+        mkt_ok   = not sig.get('filter_blocked', False) and mf['status'] == 'OK'
+        score_ok = abs(sig['score']) >= 2.0
+        phase_ok = sig['phase'] in ('BREAKOUT', 'MARKUP', 'MARKDOWN', 'DISTRIBUTION')
+        price_ok = sig['close'] >= 20
+        atr_ok   = sig.get('atr', 0) > 0
+        signal_ok = sig['action_en'] in ('LONG', 'SHORT')
+
+        checks = [
+            {
+                "label": "策略一 · 主要波動確認",
+                "desc": f"信號分數 |{sig['score']:+.1f}| {'≥' if score_ok else '<'} 2.0",
+                "pass": score_ok,
+                "tip": "信號分 < 2 屬雜訊波動，利弗莫爾說：「不做任何事也是一個決定。」",
+            },
+            {
+                "label": "策略二 · 大盤趨勢一致",
+                "desc": f"大盤環境：{mf.get('label','未知')} · 過濾器：{filter_label} · {'✅ 信號通過' if mkt_ok else '🚫 信號被屏蔽'}",
+                "pass": mkt_ok,
+                "tip": "逆勢操作是最危險的行為。回測顯示逆勢勝率僅14%。",
+            },
+            {
+                "label": "策略三 · 領頭羊特徵",
+                "desc": f"市場階段：{sig['phase']} · {'具備突破/主升/下跌特徵' if phase_ok else '累積/中性期，非最佳進場時機'}",
+                "pass": phase_ok,
+                "tip": "累積期是觀察期，不是進場期。等待市場向你「證明」方向。",
+            },
+            {
+                "label": "策略四 · 止損已計劃",
+                "desc": f"ATR = ${sig.get('atr', 0):.2f} · 止損 = 進場 ± {sig.get('atr', 0)*2:.2f} (2×ATR)",
+                "pass": atr_ok,
+                "tip": "沒有止損計劃就不能進場。止損是進場前就設好的，不是進場後才考慮的。",
+            },
+            {
+                "label": "策略五 · 信號方向明確",
+                "desc": f"當前信號：{sig['action']} ({sig['action_en']}) · 信心度：{sig['confidence']}%",
+                "pass": signal_ok,
+                "tip": "信號必須明確指向做多或放空，中性/觀察/屏蔽狀態不宜進場。",
+            },
+            {
+                "label": "策略六 · 股價品質合格",
+                "desc": f"收盤價 ${sig['close']} · {'≥ $20 ✅' if price_ok else '< $20 ⚠️ 低價股，謹慎操作'}",
+                "pass": price_ok,
+                "tip": "低價股流動性差，機構持倉少，利弗莫爾信號準確性顯著下降。",
+            },
+        ]
+
+        pass_count = sum(1 for c in checks if c['pass'])
+        total = len(checks)
+
+        # Score bar
+        score_pct = pass_count / total * 100
+        bar_color = '#00CC88' if pass_count >= 5 else '#FFB347' if pass_count >= 3 else '#FF4444'
+        verdict = "✅ 可以考慮進場" if pass_count >= 5 else ("⚠️ 條件不足，謹慎" if pass_count >= 3 else "🚫 條件不符，勿進場")
+        verdict_color = '#00CC88' if pass_count >= 5 else '#FFB347' if pass_count >= 3 else '#FF4444'
+
+        st.markdown(
+            f"<div style='background:#151520;border:1px solid #2A2A3A;border-radius:8px;"
+            f"padding:18px;margin-bottom:16px;'>"
+            f"<div style='display:flex;justify-content:space-between;align-items:center;"
+            f"margin-bottom:12px;'>"
+            f"<div style='font-family:Bebas Neue,sans-serif;font-size:1.4rem;"
+            f"color:{verdict_color};'>{verdict}</div>"
+            f"<div style='font-family:Share Tech Mono,monospace;font-size:1rem;"
+            f"color:{verdict_color};font-weight:700;'>{pass_count} / {total}</div>"
+            f"</div>"
+            f"<div style='background:#0A0A0F;border-radius:4px;height:10px;overflow:hidden;'>"
+            f"<div style='background:{bar_color};width:{score_pct:.0f}%;height:100%;"
+            f"border-radius:4px;transition:width 0.5s;'></div></div>"
+            f"<div style='font-size:0.68rem;color:#888899;margin-top:6px;"
+            f"font-family:Share Tech Mono,monospace;'>"
+            f"{pass_count} 項通過 · {total-pass_count} 項未通過 · {ticker_loaded} · {filter_label}</div>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
+        # Individual checks
+        for c in checks:
+            icon     = "✅" if c['pass'] else "❌"
+            bg       = "rgba(0,204,136,0.05)" if c['pass'] else "rgba(255,68,68,0.05)"
+            bd_color = "rgba(0,204,136,0.3)"  if c['pass'] else "rgba(255,68,68,0.3)"
+            txt_col  = "#00CC88" if c['pass'] else "#FF6666"
+            card = (
+                f"<div style='background:{bg};border:1px solid {bd_color};"
+                f"border-radius:6px;padding:14px 16px;margin-bottom:8px;'>"
+                f"<div style='display:flex;gap:10px;align-items:flex-start;'>"
+                f"<span style='font-size:1.1rem;'>{icon}</span>"
+                f"<div style='flex:1;'>"
+                f"<div style='font-family:Share Tech Mono,monospace;font-size:0.68rem;"
+                f"color:{txt_col};letter-spacing:0.1em;margin-bottom:4px;'>{c['label']}</div>"
+                f"<div style='font-size:0.75rem;color:#E8E8F0;'>{c['desc']}</div>"
+                f"{'<div style=\"font-size:0.68rem;color:#888899;margin-top:6px;font-style:italic;\">💬 ' + c['tip'] + '</div>' if not c['pass'] else ''}"
+                f"</div></div></div>"
+            )
+            st.markdown(card, unsafe_allow_html=True)
+
+        # Livermore quote
+        st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+        st.markdown("""
+        <div style='padding:20px 24px;background:#111118;border:1px solid #2A2A3A;
+                    border-radius:8px;border-left:4px solid #D4AF37;margin-top:4px;'>
+            <div style='font-family:Bebas Neue,sans-serif;font-size:0.75rem;color:#555566;
+                        letter-spacing:0.2em;margin-bottom:10px;'>LIVERMORE QUOTE</div>
+            <div style='font-size:1rem;color:#D4AF37;line-height:1.8;font-style:italic;'>
+                「市場永遠不會錯——只有人們的意見會錯。」
+            </div>
+            <div style='font-size:0.75rem;color:#555566;margin-top:8px;'>
+                每年僅有4–5次真正值得操作的機會。六關全過，才是其中之一。
             </div>
         </div>
         """, unsafe_allow_html=True)
 
-    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+        st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
 
-    st.markdown("""
-    <div style='padding:20px;background:#111118;border:1px solid #2A2A3A;
-                border-radius:8px;border-left:4px solid #D4AF37;'>
-        <div style='font-family:Bebas Neue,sans-serif;font-size:1.2rem;
-                    color:#D4AF37;letter-spacing:0.1em;margin-bottom:12px;'>
-            利弗莫爾核心量價背離規則
-        </div>
-        <div style='display:grid;grid-template-columns:1fr 1fr;gap:12px;'>
-            <div style='background:#0A0A0F;padding:14px;border-radius:6px;border:1px solid #2A2A3A;'>
-                <div style='color:#00CC88;font-family:Share Tech Mono,monospace;
-                            font-size:0.7rem;margin-bottom:6px;'>健康趨勢</div>
-                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
-                    ✅ 上漲時：量增價升<br>
-                    ✅ 下跌時：量縮價跌（正常回調）
-                </div>
-            </div>
-            <div style='background:#0A0A0F;padding:14px;border-radius:6px;border:1px solid #2A2A3A;'>
-                <div style='color:#FFB347;font-family:Share Tech Mono,monospace;
-                            font-size:0.7rem;margin-bottom:6px;'>分銷警告</div>
-                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
-                    ⚠️ 上漲時：量縮價升（買盤疲弱）<br>
-                    ⚠️ 下跌時：量增價跌（賣壓沉重）
-                </div>
-            </div>
-            <div style='background:#0A0A0F;padding:14px;border-radius:6px;
-                        border:1px solid #2A2A3A;grid-column:1/-1;'>
-                <div style='color:#FF4444;font-family:Share Tech Mono,monospace;
-                            font-size:0.7rem;margin-bottom:6px;'>放空觸發條件（第14日）</div>
-                <div style='font-size:0.75rem;color:#E8E8F0;line-height:1.8;'>
-                    🔴 連續放量但價格無法創新高<br>
-                    🔴 大量出現時價格反而急跌（跌幅 > 2%）<br>
-                    🔴 前述配合2個以上「第11日」異常 → 確認放空信號
-                </div>
-            </div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+        # Quick reference: original 8 volume-price rules (compact)
+        st.markdown("""
+        <div style='font-family:Bebas Neue,sans-serif;font-size:1rem;color:#D4AF37;
+                    letter-spacing:0.1em;margin-bottom:10px;'>量價背離速查表</div>
+        """, unsafe_allow_html=True)
+
+        vp_rules = [
+            ("📈", "健康上漲", "量增價升 ✅ + 回調量縮 ✅", "#00CC88"),
+            ("⚠️", "分銷警告", "量縮價升（買盤枯竭）/ 量增價跌（第11日）", "#FFB347"),
+            ("⚡", "崩潰確認", "極量暴跌（第14日）→ 放空信號", "#FF4444"),
+            ("🚀", "突破進場", "突破20日高點 + 成交量 > 1.3x 均量", "#00CC88"),
+            ("📉", "弱勢反彈", "量縮上漲（第12日）= 最後陷阱，準備放空", "#FFB347"),
+        ]
+        for icon_v, name_v, rule_v, col_v in vp_rules:
+            st.markdown(
+                f"<div style='display:flex;gap:12px;padding:9px 12px;margin-bottom:6px;"
+                f"background:#0A0A0F;border-radius:5px;border:1px solid #2A2A3A;"
+                f"border-left:3px solid {col_v};align-items:center;'>"
+                f"<span style='font-size:1rem;'>{icon_v}</span>"
+                f"<span style='font-family:Share Tech Mono,monospace;font-size:0.68rem;"
+                f"color:{col_v};min-width:70px;'>{name_v}</span>"
+                f"<span style='font-size:0.72rem;color:#AAAABC;'>{rule_v}</span>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
+
+
 
 # ─────────────────────────────────────────────
 # FOOTER
