@@ -921,8 +921,66 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-    ticker = st.text_input("股票代號 / Ticker", value="TSLA",
-                           help="輸入股票代號，例如 TSLA, AAPL, SPY").upper().strip()
+    # ── Multi-stock Watchlist ─────────────────
+    st.markdown("""
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;
+                color:#D4AF37;letter-spacing:0.15em;margin-bottom:8px;'>
+        股票組合 · WATCHLIST
+    </div>
+    """, unsafe_allow_html=True)
+
+    PRESETS = {
+        "科技巨頭": "TSLA,AAPL,NVDA,MSFT,META",
+        "Mag 7":   "TSLA,AAPL,NVDA,MSFT,META,AMZN,GOOGL",
+        "半導體":   "NVDA,AMD,INTC,TSM,QCOM",
+        "中概":    "BABA,JD,PDD,BIDU",
+        "ETF":     "QQQ,SPY,ARKK,SOXL",
+    }
+    preset_cols = st.columns(len(PRESETS))
+    preset_clicked = None
+    for idx, (pname, ptickers) in enumerate(PRESETS.items()):
+        with preset_cols[idx]:
+            if st.button(pname, key=f"pre_{idx}", use_container_width=True):
+                preset_clicked = ptickers
+                st.session_state['watchlist_input'] = ptickers
+
+    default_wl = st.session_state.get('watchlist_input', 'TSLA,AAPL,NVDA,MSFT,META')
+    raw_input = st.text_input(
+        "自訂股票（逗號分隔，最多10隻）",
+        value=default_wl,
+        help="例如：TSLA,AAPL,NVDA,MSFT",
+        key="watchlist_text"
+    )
+    st.session_state['watchlist_input'] = raw_input
+
+    tickers_list = [t.strip().upper() for t in raw_input.split(',') if t.strip()][:10]
+    tickers_list = list(dict.fromkeys(tickers_list))  # deduplicate
+
+    if not tickers_list:
+        tickers_list = ['TSLA']
+
+    # Active ticker for detail view
+    if 'active_ticker' not in st.session_state or st.session_state.active_ticker not in tickers_list:
+        st.session_state.active_ticker = tickers_list[0]
+
+    # Active ticker pill selector
+    st.markdown("""
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.6rem;
+                color:#555566;letter-spacing:0.15em;margin:8px 0 4px;'>
+        詳細分析股票
+    </div>
+    """, unsafe_allow_html=True)
+    active_ticker = st.selectbox(
+        "選擇詳細分析",
+        tickers_list,
+        index=tickers_list.index(st.session_state.active_ticker) if st.session_state.active_ticker in tickers_list else 0,
+        label_visibility="collapsed",
+        key="active_sel"
+    )
+    st.session_state.active_ticker = active_ticker
+
+    # single legacy alias for rest of code
+    ticker = active_ticker
 
     period_map = {
         "3個月 (3M)": "3mo",
@@ -1037,7 +1095,7 @@ st.markdown("""
 # ─────────────────────────────────────────────
 
 if 'data' not in st.session_state:
-    st.session_state.data = None
+    st.session_state.data = {}          # dict: ticker -> raw df
     st.session_state.ticker_loaded = None
     st.session_state.etf_data = {}
 
@@ -1050,40 +1108,69 @@ def load_data(ticker, period, interval):
         df.columns = [c[0] if isinstance(c, tuple) else c for c in df.columns]
         df = df.dropna()
         return df
-    except Exception as e:
+    except Exception:
         return None
 
-# Auto-load on first run or when button clicked
-if analyze_btn or st.session_state.data is None:
-    with st.spinner(f"正在下載 {ticker} 及大盤數據..."):
-        df_raw = load_data(ticker, period, interval)
+# ── Load all tickers in watchlist ────────────
+tickers_to_load = [t for t in tickers_list if t not in st.session_state.data]
+if analyze_btn or tickers_to_load:
+    with st.spinner(f"正在下載 {', '.join(tickers_list)} 及大盤數據..."):
+        for t in tickers_list:
+            if t not in st.session_state.data or analyze_btn:
+                raw = load_data(t, period, interval)
+                if raw is not None:
+                    st.session_state.data[t] = raw
         etf_data = load_market_etfs(period, interval)
-    if df_raw is not None:
-        st.session_state.data = df_raw
-        st.session_state.ticker_loaded = ticker
         st.session_state.etf_data = etf_data
-    else:
-        st.error(f"❌ 無法載入 {ticker} 數據，請確認股票代號是否正確。")
-        st.stop()
 
-df_raw = st.session_state.data
-ticker_loaded = st.session_state.ticker_loaded
-etf_data = st.session_state.etf_data
+# Remove stale tickers no longer in list
+for stale in list(st.session_state.data.keys()):
+    if stale not in tickers_list:
+        del st.session_state.data[stale]
 
-# Run Livermore analysis
-df = calculate_livermore_signals(df_raw)
-sig = get_current_signal(df)
+# Active ticker data
+if active_ticker not in st.session_state.data:
+    st.error(f"❌ 無法載入 {active_ticker} 數據，請確認股票代號是否正確。")
+    st.stop()
 
-# Run market filter
-mf = calculate_market_filter(etf_data, filter_mode, ema_fast, ema_slow)
-sig = apply_market_filter_to_signal(sig, mf)
+df_raw       = st.session_state.data[active_ticker]
+ticker_loaded = active_ticker
+etf_data      = st.session_state.etf_data
 
-# ATR for trade plan
-high_low = df['High'] - df['Low']
+# ── Run analysis for ACTIVE ticker ───────────
+df   = calculate_livermore_signals(df_raw)
+sig  = get_current_signal(df)
+mf   = calculate_market_filter(etf_data, filter_mode, ema_fast, ema_slow)
+sig  = apply_market_filter_to_signal(sig, mf)
+
+high_low   = df['High'] - df['Low']
 high_close = (df['High'] - df['Close'].shift()).abs()
-low_close = (df['Low'] - df['Close'].shift()).abs()
-atr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1).rolling(14).mean().iloc[-1]
+low_close  = (df['Low']  - df['Close'].shift()).abs()
+atr        = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1).rolling(14).mean().iloc[-1]
 trade_plan = calculate_trade_plan(sig, float(atr))
+
+# ── Pre-compute signals for ALL tickers ──────
+@st.cache_data(ttl=300)
+def compute_all_signals(tickers_key, period, interval, filter_mode, ema_fast, ema_slow):
+    """Cache key uses frozen tuple of tickers."""
+    return {}   # placeholder; real computation below
+
+all_signals = {}
+for t in tickers_list:
+    if t in st.session_state.data:
+        try:
+            _df  = calculate_livermore_signals(st.session_state.data[t])
+            _sig = get_current_signal(_df)
+            _sig = apply_market_filter_to_signal(_sig, mf)
+            _hl  = _df['High'] - _df['Low']
+            _hc  = (_df['High'] - _df['Close'].shift()).abs()
+            _lc  = (_df['Low']  - _df['Close'].shift()).abs()
+            _atr = pd.concat([_hl, _hc, _lc], axis=1).max(axis=1).rolling(14).mean().iloc[-1]
+            _sig['atr'] = round(float(_atr), 2)
+            all_signals[t] = _sig
+        except Exception:
+            pass
+
 
 
 # ─────────────────────────────────────────────
@@ -1091,7 +1178,7 @@ trade_plan = calculate_trade_plan(sig, float(atr))
 # ─────────────────────────────────────────────
 
 if filter_mode != 'off' and mf['status'] == 'OK':
-    trend_css = {'BULL': 'bull-market', 'BEAR': 'bear-market', 'MIXED': 'mixed-market'}[mf['trend']]
+    trend_css  = {'BULL': 'bull-market', 'BEAR': 'bear-market', 'MIXED': 'mixed-market'}[mf['trend']]
     trend_icon = {'BULL': '📈', 'BEAR': '📉', 'MIXED': '⚖️'}[mf['trend']]
     val_color  = {'BULL': '#00CC88', 'BEAR': '#FF4444', 'MIXED': '#FFB347'}[mf['trend']]
 
@@ -1103,31 +1190,33 @@ if filter_mode != 'off' and mf['status'] == 'OK':
 
     qqq_ema_diff = ((mf['qqq_ema20'] - mf['qqq_ema50']) / mf['qqq_ema50'] * 100) if mf['qqq_ema20'] else 0
     spy_ema_diff = ((mf['spy_ema20'] - mf['spy_ema50']) / mf['spy_ema50'] * 100) if mf['spy_ema20'] else 0
+    qqq_mom_val  = mf['qqq_mom'] or 0
+    spy_mom_val  = mf['spy_mom'] or 0
+    qqq_mom_col  = '#00CC88' if qqq_mom_val > 0 else '#FF4444'
+    spy_mom_col  = '#00CC88' if spy_mom_val > 0 else '#FF4444'
+    mf_label     = mf['label']
+    mf_label_en  = mf['label_en']
+    qqq_trend_v  = mf['qqq_trend']
+    spy_trend_v  = mf['spy_trend']
 
-    st.markdown(f"""
-    <div class='filter-banner {trend_css}'>
-        <div style='font-size:2rem;'>{trend_icon}</div>
-        <div style='flex:1;'>
-            <div class='filter-label' style='color:{val_color};'>大盤環境 · MARKET ENVIRONMENT</div>
-            <div class='filter-verdict' style='color:{val_color};'>{mf['label']} · {mf['label_en']}</div>
-            <div class='filter-meta'>
-                模式：{filter_label} &nbsp;|&nbsp;
-                <span class='etf-pill'>QQQ <span style='color:{qqq_col};font-weight:700;'>▪ {mf['qqq_trend']}</span>
-                  &nbsp; EMA差 <span style='color:{qqq_col};'>{qqq_ema_diff:+.1f}%</span>
-                  &nbsp; 20日動量 <span style='color:{"#00CC88" if (mf["qqq_mom"] or 0)>0 else "#FF4444"};'>{(mf['qqq_mom'] or 0):+.1f}%</span>
-                </span>
-                <span class='etf-pill'>SPY <span style='color:{spy_col};font-weight:700;'>▪ {mf['spy_trend']}</span>
-                  &nbsp; EMA差 <span style='color:{spy_col};'>{spy_ema_diff:+.1f}%</span>
-                  &nbsp; 20日動量 <span style='color:{"#00CC88" if (mf["spy_mom"] or 0)>0 else "#FF4444"};'>{(mf['spy_mom'] or 0):+.1f}%</span>
-                </span>
-            </div>
-        </div>
-        <div style='text-align:right;display:flex;flex-direction:column;gap:6px;'>
-            {allow_long_html}
-            {allow_short_html}
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    banner_html = (
+        f"<div class='filter-banner {trend_css}'>"
+        f"<div style='font-size:2rem;'>{trend_icon}</div>"
+        f"<div style='flex:1;'>"
+        f"<div class='filter-label' style='color:{val_color};'>大盤環境 · MARKET ENVIRONMENT</div>"
+        f"<div class='filter-verdict' style='color:{val_color};'>{mf_label} · {mf_label_en}</div>"
+        f"<div class='filter-meta'>模式：{filter_label} &nbsp;|&nbsp;"
+        f"<span class='etf-pill'>QQQ <span style='color:{qqq_col};font-weight:700;'>▪ {qqq_trend_v}</span>"
+        f"&nbsp; EMA差 <span style='color:{qqq_col};'>{qqq_ema_diff:+.1f}%</span>"
+        f"&nbsp; 動量 <span style='color:{qqq_mom_col};'>{qqq_mom_val:+.1f}%</span></span>"
+        f"<span class='etf-pill'>SPY <span style='color:{spy_col};font-weight:700;'>▪ {spy_trend_v}</span>"
+        f"&nbsp; EMA差 <span style='color:{spy_col};'>{spy_ema_diff:+.1f}%</span>"
+        f"&nbsp; 動量 <span style='color:{spy_mom_col};'>{spy_mom_val:+.1f}%</span></span>"
+        f"</div></div>"
+        f"<div style='text-align:right;display:flex;flex-direction:column;gap:6px;'>"
+        f"{allow_long_html}{allow_short_html}</div></div>"
+    )
+    st.markdown(banner_html, unsafe_allow_html=True)
 
 elif filter_mode == 'off':
     st.markdown("""
@@ -1148,7 +1237,101 @@ elif mf['status'] == 'UNAVAILABLE':
     """, unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────
-# TOP SIGNAL ROW
+# WATCHLIST OVERVIEW TABLE
+# ─────────────────────────────────────────────
+
+ACTION_ICON = {
+    'LONG':    ('做多', '#00CC88', '📈'),
+    'SHORT':   ('放空', '#FF4444', '📉'),
+    'BLOCKED': ('屏蔽', '#FFB347', '🚫'),
+    'WATCH':   ('觀察', '#D4AF37', '👁'),
+    'CAUTION': ('警告', '#FFB347', '⚠️'),
+    'NEUTRAL': ('中性', '#888899', '—'),
+}
+PHASE_ZH_BRIEF = {
+    'ACCUMULATION': '累積', 'BREAKOUT': '突破', 'MARKUP': '主升',
+    'DISTRIBUTION': '分銷', 'MARKDOWN': '下跌', 'NEUTRAL': '中性'
+}
+
+if len(tickers_list) > 1 and all_signals:
+    st.markdown("""
+    <div style='font-family:Share Tech Mono,monospace;font-size:0.65rem;color:#D4AF37;
+                letter-spacing:0.15em;margin-bottom:10px;'>
+        📋 自選股總覽 · WATCHLIST OVERVIEW
+    </div>
+    """, unsafe_allow_html=True)
+
+    overview_cols = st.columns(len(tickers_list))
+    for col_w, t in zip(overview_cols, tickers_list):
+        if t not in all_signals:
+            continue
+        s = all_signals[t]
+        act_en = s['action_en']
+        act_zh, act_col, act_icon = ACTION_ICON.get(act_en, ('—', '#888899', '—'))
+        phase_label = PHASE_ZH_BRIEF.get(s['phase'], s['phase'])
+        score_col = '#00CC88' if s['score'] > 0 else '#FF4444' if s['score'] < 0 else '#888899'
+        px_col    = '#00CC88' if s['price_change'] > 0 else '#FF4444'
+        px_sign   = '+' if s['price_change'] > 0 else ''
+        # Highlight active ticker
+        border_col = '#D4AF37' if t == active_ticker else '#2A2A3A'
+        bg_col     = 'rgba(212,175,55,0.06)' if t == active_ticker else '#151520'
+
+        card_html = (
+            f"<div style='background:{bg_col};border:1px solid {border_col};"
+            f"border-top:3px solid {act_col};border-radius:6px;padding:12px 10px;"
+            f"cursor:pointer;'>"
+            f"<div style='font-family:Share Tech Mono,monospace;font-size:0.7rem;"
+            f"color:#D4AF37;font-weight:700;letter-spacing:0.1em;'>{t}</div>"
+            f"<div style='font-family:Bebas Neue,sans-serif;font-size:1.4rem;"
+            f"color:{act_col};line-height:1.1;margin:4px 0;'>{act_icon} {act_zh}</div>"
+            f"<div style='font-size:0.65rem;color:{score_col};font-family:monospace;"
+            f"font-weight:700;'>信號分 {s['score']:+.1f}</div>"
+            f"<div style='display:flex;justify-content:space-between;margin-top:6px;'>"
+            f"<span style='font-size:0.62rem;color:#888899;'>{phase_label}</span>"
+            f"<span style='font-size:0.62rem;color:{px_col};font-family:monospace;"
+            f"font-weight:700;'>{px_sign}{s['price_change']:.1f}%</span>"
+            f"</div>"
+            f"<div style='font-size:0.65rem;color:#E8E8F0;font-family:monospace;"
+            f"margin-top:4px;'>${s['close']}</div>"
+            f"</div>"
+        )
+        with col_w:
+            st.markdown(card_html, unsafe_allow_html=True)
+            if st.button(f"分析 {t}", key=f"sel_{t}", use_container_width=True):
+                st.session_state.active_ticker = t
+                st.rerun()
+
+    # Compact signal comparison table
+    with st.expander("📊 信號對比表 — 全部股票", expanded=False):
+        rows = []
+        for t in tickers_list:
+            if t not in all_signals:
+                rows.append({'股票': t, '收盤': 'N/A', '漲跌%': 'N/A', '信號': 'N/A',
+                             '信號分': 'N/A', '量比': 'N/A', '11日': 'N/A',
+                             '14日': 'N/A', '分銷': 'N/A', '階段': 'N/A', 'ATR': 'N/A'})
+                continue
+            s = all_signals[t]
+            act_zh2, _, _ = ACTION_ICON.get(s['action_en'], ('—', '#888899', '—'))
+            rows.append({
+                '股票':  t,
+                '收盤':  f"${s['close']}",
+                '漲跌%': f"{'+' if s['price_change']>0 else ''}{s['price_change']:.2f}%",
+                '信號':  act_zh2,
+                '信號分': f"{s['score']:+.1f}",
+                '量比':  f"{s['vol_ratio']:.2f}x",
+                '11日':  '⚠️' if s['day11_count'] >= 1 else '—',
+                '14日':  '⚡' if s['day14_count'] >= 1 else '—',
+                '分銷':  '🔴' if s['distribution_warning'] else '—',
+                '階段':  PHASE_ZH_BRIEF.get(s['phase'], s['phase']),
+                'ATR':   f"${s.get('atr', 0):.2f}",
+            })
+        overview_df = pd.DataFrame(rows)
+        st.dataframe(overview_df, use_container_width=True, hide_index=True)
+
+    st.markdown("<div class='gold-divider'></div>", unsafe_allow_html=True)
+
+# ─────────────────────────────────────────────
+# TOP SIGNAL ROW  (active ticker)
 # ─────────────────────────────────────────────
 
 col1, col2, col3, col4, col5 = st.columns([2, 1.5, 1.5, 1.5, 1.5])
@@ -1272,18 +1455,20 @@ with tab1:
 # ── TAB 2: Trade Plan ────────────────────────
 with tab2:
     if trade_plan:
-        action_zh = {"LONG": "做多", "SHORT": "放空"}.get(sig['action_en'], "")
+        action_zh  = {"LONG": "做多", "SHORT": "放空"}.get(sig['action_en'], "")
         plan_color = 'bullish' if sig['action_en'] == 'LONG' else 'bearish'
+        plan_val_color = 'bull' if sig['action_en'] == 'LONG' else 'bear'
+        sig_action_en  = sig['action_en']
+        sig_conf       = sig['confidence']
 
-        st.markdown(f"""
-        <div class='signal-card {plan_color}'>
-            <div class='signal-title'>利弗莫爾交易計劃 · {ticker_loaded}</div>
-            <div class='signal-value {"bull" if sig["action_en"]=="LONG" else "bear"}'>
-                {action_zh} ({sig['action_en']})
-            </div>
-            <div class='signal-desc'>信心度 {sig['confidence']}% · ATR: ${trade_plan['atr']}</div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(
+            f"<div class='signal-card {plan_color}'>"
+            f"<div class='signal-title'>利弗莫爾交易計劃 · {ticker_loaded}</div>"
+            f"<div class='signal-value {plan_val_color}'>{action_zh} ({sig_action_en})</div>"
+            f"<div class='signal-desc'>信心度 {sig_conf}% · ATR: ${trade_plan['atr']}</div>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
 
         c1, c2, c3 = st.columns(3)
         with c1:
